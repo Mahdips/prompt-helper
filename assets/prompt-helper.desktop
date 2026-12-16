@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Prompt Helper
+Comment=Multilingual AI prompt optimizer and translator
+Exec=/opt/prompt-helper/PromptHelper
+Icon=prompt-helper
+Terminal=false
+Categories=Utility;Office;Development;
+Keywords=prompt;ai;translate;multilingual;finglish;persian;
+StartupWMClass=PromptHelper

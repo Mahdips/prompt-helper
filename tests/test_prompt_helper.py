@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+"""Automated unit & GUI test suite for Prompt Helper (cross-platform)."""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import promptly_core as core
+
+
+class FakeResponse:
+    def __init__(
+        self,
+        status_code: int = 200,
+        json_data: dict | None = None,
+        sse_lines: list[bytes] | None = None,
+        content_type: str = "application/json",
+        text: str = "",
+    ) -> None:
+        self.status_code = status_code
+        self._json = json_data
+        self._sse_lines = sse_lines or []
+        self.headers = {"Content-Type": content_type}
+        self.text = text
+        self.encoding = "ISO-8859-1"
+        self.closed = False
+
+    def json(self):
+        if self._json is None:
+            raise ValueError("not json")
+        return self._json
+
+    def iter_lines(self, decode_unicode: bool = False):
+        assert not decode_unicode, "Must read raw bytes to prevent Latin-1 mojibake"
+        yield from self._sse_lines
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class TestCoreMultilingualAndConfig(unittest.TestCase):
+    def test_default_outputs_prompt_only(self) -> None:
+        cfg = core.AppConfig()
+        self.assertFalse(cfg.enable_persian_output)
+        self.assertFalse(cfg.enable_english_output)
+        self.assertEqual(cfg.enabled_outputs, ("prompt",))
+
+        msg = core.build_user_message("سلام، یک برنامه پایتون بنویس", cfg.enabled_outputs)
+        self.assertIn('"prompt"', msg)
+        self.assertNotIn('"persian"', msg)
+        self.assertNotIn('"english"', msg)
+
+    def test_individual_output_toggles(self) -> None:
+        cfg = core.AppConfig(enable_persian_output=True, enable_english_output=False)
+        self.assertEqual(cfg.enabled_outputs, ("prompt", "persian"))
+        msg = core.build_user_message("salam", cfg.enabled_outputs)
+        self.assertIn('"prompt"', msg)
+        self.assertIn('"persian"', msg)
+        self.assertNotIn('"english"', msg)
+
+        cfg2 = core.AppConfig(enable_persian_output=False, enable_english_output=True)
+        self.assertEqual(cfg2.enabled_outputs, ("prompt", "english"))
+        msg2 = core.build_user_message("Hola mundo", cfg2.enabled_outputs)
+        self.assertIn('"prompt"', msg2)
+        self.assertNotIn('"persian"', msg2)
+        self.assertIn('"english"', msg2)
+
+        cfg3 = core.AppConfig(enable_persian_output=True, enable_english_output=True)
+        self.assertEqual(cfg3.enabled_outputs, ("prompt", "persian", "english"))
+
+    def test_parse_respects_enabled_outputs_and_multilingual_text(self) -> None:
+        raw = json.dumps(
+            {
+                "prompt": "Write a clean Python script that backs up a folder daily.",
+                "persian": "یک اسکریپت پایتون بنویس که هر روز بکاپ بگیرد.",
+                "english": "Write a Python script that takes a daily backup.",
+            },
+            ensure_ascii=False,
+        )
+        res_prompt_only = core.parse_conversion_response(raw, ("prompt",))
+        self.assertTrue(res_prompt_only.prompt.startswith("Write a clean Python"))
+        self.assertEqual(res_prompt_only.persian, "")
+        self.assertEqual(res_prompt_only.english, "")
+
+        res_all = core.parse_conversion_response(raw, ("prompt", "persian", "english"))
+        self.assertIn("اسکریپت پایتون", res_all.persian)
+        self.assertIn("daily backup", res_all.english)
+
+    def test_legacy_migration_preserves_original_file_and_sets_0600(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            legacy_dir = Path(td) / "finglish-helper"
+            new_dir = Path(td) / "prompt-helper"
+            legacy_dir.mkdir()
+            legacy_cfg = legacy_dir / "config.json"
+            legacy_payload = {
+                "version": 2,
+                "active_profile_id": "abc123",
+                "always_on_top": True,
+                "shortcut": "<Primary>x",
+                "shortcut_applied": "<Primary>x",
+                "profiles": [
+                    {
+                        "id": "abc123",
+                        "name": "Default Profile",
+                        "base_url": "http://127.0.0.1:29219/polygate/v1",
+                        "api_key": "sk-secret-test-key-999",
+                        "model": "GLM-5.4",
+                        "timeout": 90,
+                        "proxy": "",
+                        "disable_thinking": False,
+                        "use_stream": True,
+                        "use_json_mode": True,
+                    }
+                ],
+            }
+            legacy_cfg.write_text(json.dumps(legacy_payload), encoding="utf-8")
+
+            cfg = core.Config(config_dir=new_dir, legacy_config_dir=legacy_dir)
+            cfg.load()
+            self.assertTrue(cfg.needs_save)
+            self.assertEqual(cfg.active_profile.model, "GLM-5.4")
+            self.assertFalse(cfg.data.enable_persian_output)
+            self.assertFalse(cfg.data.enable_english_output)
+
+            cfg.save()
+            # Original legacy file untouched
+            self.assertEqual(json.loads(legacy_cfg.read_text(encoding="utf-8")), legacy_payload)
+            # New file created with 0600 permissions on POSIX
+            if sys.platform != "win32":
+                mode = stat.S_IMODE(os.stat(cfg.config_file).st_mode)
+                self.assertEqual(mode, 0o600)
+
+            # Toggle outputs individually and reload
+            cfg.set_outputs(persian=True, english=False)
+            reloaded = core.Config(config_dir=new_dir, legacy_config_dir=legacy_dir)
+            reloaded.load()
+            self.assertTrue(reloaded.data.enable_persian_output)
+            self.assertFalse(reloaded.data.enable_english_output)
+            self.assertEqual(reloaded.data.enabled_outputs, ("prompt", "persian"))
+
+    def test_sse_utf8_decoding_and_no_max_tokens_cap(self) -> None:
+        captured_payloads: list[dict] = []
+
+        def fake_post(self_sess, url, headers=None, json=None, timeout=None, stream=False):
+            captured_payloads.append(dict(json or {}))
+            return FakeResponse(
+                status_code=200,
+                content_type="text/event-stream",
+                sse_lines=[
+                    'data: {"choices":[{"delta":{"content":"{\\"prompt\\": \\"Build a REST API\\", \\"persian\\": \\"سلام دنیا\\"}"}}]}\n'.encode("utf-8"),
+                    b"data: [DONE]\n",
+                ],
+            )
+
+        prof = core.ProfileConfig(
+            name="Local",
+            base_url="http://127.0.0.1:9999/v1",
+            api_key="sk-super-secret-token-1234",
+            model="GLM-5.4",
+            use_stream=True,
+            use_json_mode=True,
+        )
+        tracker = core.DebugTracker()
+        with patch("requests.Session.post", fake_post):
+            res = core.request_conversion(
+                profile=prof,
+                text="salam ye rest api besaz",
+                enabled_outputs=("prompt", "persian"),
+                debug_tracker=tracker,
+            )
+
+        self.assertEqual(len(captured_payloads), 1)
+        self.assertNotIn("max_tokens", captured_payloads[0])
+        self.assertEqual(res.prompt, "Build a REST API")
+        self.assertEqual(res.persian, "سلام دنیا")
+
+        # Debug info MUST sanitize secrets
+        tracker.record("HTTPError", "Failed with Bearer sk-super-secret-token-1234", prof.api_key)
+        with tempfile.TemporaryDirectory() as td:
+            cfg = core.Config(config_dir=Path(td))
+            cfg.data.profiles = [prof]
+            cfg.data.active_profile_id = prof.id
+            dbg = core.build_debug_info(cfg, tracker, log_file=Path(td) / "none.log")
+            self.assertNotIn("sk-super-secret-token-1234", dbg)
+            self.assertIn("[REDACTED]", dbg)
+
+    def test_accelerator_canonicalization_cross_platform(self) -> None:
+        self.assertEqual(
+            core.canonicalize_accelerator("<Primary><Alt>p"),
+            core.canonicalize_accelerator("Ctrl+Alt+P"),
+        )
+        self.assertEqual(core.format_accelerator_label("<Primary><Alt>p"), "Ctrl+Alt+P")
+        self.assertEqual(core.format_accelerator_label("Ctrl+Shift+K"), "Ctrl+Shift+K")
+
+
+class TestPyQt6GUIResponsiveness(unittest.TestCase):
+    def test_gui_defaults_toggles_and_long_multilingual_layout(self) -> None:
+        from PyQt6.QtWidgets import QApplication
+        import promptly_ui as ui
+
+        app = QApplication.instance() or QApplication(sys.argv)
+        with tempfile.TemporaryDirectory() as td:
+            cfg = core.Config(config_dir=Path(td))
+            cfg.load()
+            win = ui.PromptHelperWindow(
+                config=cfg,
+                shortcut_mgr=core.ShortcutManager(),
+                autostart_mgr=core.AutostartManager(),
+                debug_tracker=core.DebugTracker(),
+            )
+            win.show()
+            app.processEvents()
+
+            # Default: Prompt-only mode; Persian & English hidden
+            self.assertFalse(win.card_persian.isVisible())
+            self.assertFalse(win.card_english.isVisible())
+            self.assertIn("Outputs (1)", win.btn_outputs_quick.text())
+
+            # Type a very long multilingual message (50 lines)
+            long_text = "\n".join(
+                f"Line {i}: Write a cross-platform desktop tool supporting فارسی، العربية، Español, English and 日本語."
+                for i in range(1, 51)
+            )
+            win.input_edit.setPlainText(long_text)
+            app.processEvents()
+            self.assertEqual(win.input_edit.height(), 86)
+
+            # Simulate conversion success in default prompt-only mode
+            res1 = core.ConversionResult(
+                prompt="\n".join(f"Requirement {i}: Build a clean cross-platform app." for i in range(1, 25)),
+                requested_outputs=("prompt",),
+            )
+            win._on_convert_success(res1)
+            app.processEvents()
+            self.assertTrue(win.outputs_scroll.isVisible())
+            self.assertTrue(win.card_prompt.isVisible())
+            self.assertFalse(win.card_persian.isVisible())
+            self.assertFalse(win.card_english.isVisible())
+
+            # Enable Persian + English individually and simulate huge 3-output result
+            cfg.set_outputs(persian=True, english=True)
+            win.sync_output_visibility()
+            res2 = core.ConversionResult(
+                prompt="\n".join(f"Prompt line {i}" for i in range(1, 30)),
+                persian="\n".join(f"خط {i}: این یک متن طولانی فارسی است برای بررسی جهت راست‌به‌چپ." for i in range(1, 30)),
+                english="\n".join(f"English line {i}: Natural translation." for i in range(1, 30)),
+                requested_outputs=("prompt", "persian", "english"),
+            )
+            win._on_convert_success(res2)
+            app.processEvents()
+
+            self.assertTrue(win.card_persian.isVisible())
+            self.assertTrue(win.card_english.isVisible())
+            # Outer scroll MUST reset to 0 so top card is never scrolled out of reach
+            self.assertEqual(win.outputs_scroll.verticalScrollBar().value(), 0)
+            # Long status error must NEVER stretch window height
+            h_before = win.height()
+            win._set_status("Error: " + "very long provider failure details " * 35, "error")
+            app.processEvents()
+            self.assertLessEqual(win.height(), h_before + 10)
+            self.assertTrue(bool(win.status_label.toolTip()))
+
+            # Persian RTL alignment verified on document default text option
+            opt = win.card_persian.text_edit.document().defaultTextOption()
+            self.assertEqual(opt.textDirection().name, "RightToLeft")
+
+            # Settings dialog instantiates with all 3 tabs & individual checkboxes
+            dlg = ui.SettingsDialog(
+                config=cfg,
+                shortcut_mgr=core.ShortcutManager(),
+                autostart_mgr=core.AutostartManager(),
+                debug_tracker=core.DebugTracker(),
+                parent=win,
+            )
+            self.assertEqual(dlg.tabs.count(), 3)
+            self.assertTrue(dlg.chk_prompt_always.isChecked())
+            self.assertFalse(dlg.chk_prompt_always.isEnabled())
+            self.assertTrue(dlg.chk_persian.isChecked())
+            self.assertTrue(dlg.chk_english.isChecked())
+            dlg.close()
+            win.close()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
