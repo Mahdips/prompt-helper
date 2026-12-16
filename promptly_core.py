@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ast
 import email.utils
+import hashlib
 import json
 import logging
 import logging.handlers
@@ -163,6 +164,22 @@ def build_fallback_system_prompt(enabled_outputs: tuple[str, ...] | list[str]) -
     )
 
 
+def build_fallback_user_message(text: str, enabled_outputs: tuple[str, ...] | list[str]) -> str:
+    """Build a plain-text delimiter user prompt (never asks for JSON)."""
+    ordered: list[str] = []
+    for key in ("prompt", "persian", "english"):
+        if key in enabled_outputs and key not in ordered:
+            ordered.append(key)
+    if "prompt" not in ordered:
+        ordered.insert(0, "prompt")
+    sections = ", ".join(f"=== {k.upper()} ===" for k in ordered)
+    return (
+        f"Respond using ONLY these exact section headers in order: {sections}.\n"
+        "Do not return JSON or markdown code fences.\n\n"
+        f"User input:\n{text.strip()}"
+    )
+
+
 def parse_conversion_response(
     raw_text: str,
     enabled_outputs: tuple[str, ...] | list[str],
@@ -287,22 +304,70 @@ def setup_logging(log_file: Path | None = None) -> Path:
     return target
 
 
-def sanitize_text(text: str, secret: str = "") -> str:
-    """Redact API keys and Bearer tokens from logs and debug output."""
+def sanitize_text(text: str, secret: str = "", secrets: tuple[str, ...] | list[str] = ()) -> str:
+    """Redact API keys, auth tokens, and embedded URL/query credentials from logs and debug info."""
     cleaned = str(text or "")
+    explicit: list[str] = []
     if secret and secret.strip():
-        cleaned = cleaned.replace(secret.strip(), "[REDACTED]")
+        explicit.append(secret.strip())
+    for item in secrets:
+        if item and item.strip():
+            explicit.append(item.strip())
+    # Redact longest secrets first so substrings never partially leak
+    for sec in sorted(set(explicit), key=len, reverse=True):
+        cleaned = cleaned.replace(sec, "[REDACTED]")
+
+    # Auth headers (Bearer / Basic / Token)
     cleaned = re.sub(
-        r"(?i)(Bearer\s+)[A-Za-z0-9._\-+/=]{4,}",
+        r"(?i)(\b(?:Bearer|Basic|Token)\s+)[A-Za-z0-9._\-+/=]{4,}",
+        r"\1[REDACTED]",
+        cleaned,
+    )
+    # Credentials embedded in URLs (e.g. http://user:pass@host or https://token@host)
+    cleaned = re.sub(
+        r"(https?|socks5h?|socks4)://[^/\s@]+@",
+        r"\1://[REDACTED]@",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    # Query-string API keys / tokens (?key=..., &api_key=..., &token=...)
+    cleaned = re.sub(
+        r"(?i)([?&](?:key|api[_-]?key|apikey|token|access[_-]?token|auth)=)([^&\s\"'#]+)",
+        r"\1[REDACTED]",
+        cleaned,
+    )
+    # Key-value pairs & provider error echoes ("Incorrect API key provided: ...")
+    cleaned = re.sub(
+        r'(?i)("?(?:api[_-]?key|authorization|x-api-key|x-goog-api-key)"?\s*[:=]\s*"?)([^",\s}\]]+)',
         r"\1[REDACTED]",
         cleaned,
     )
     cleaned = re.sub(
-        r'(?i)("?(?:api[_-]?key|authorization|x-api-key)"?\s*[:=]\s*"?)([^",\s}\]]+)',
+        r"(?i)(API key provided:\s*)([^\s.,;\"'}\]]+)",
         r"\1[REDACTED]",
+        cleaned,
+    )
+    # Common API key prefixes if echoed without a label
+    cleaned = re.sub(
+        r"\b(?:sk-(?:proj-|or-v1-|ant-)?[A-Za-z0-9_-]{12,}|gsk_[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,})\b",
+        "[REDACTED]",
         cleaned,
     )
     return cleaned
+
+
+def _extract_url_password(url: str) -> str:
+    """Extract embedded password/token from a proxy or base URL for redaction."""
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+    try:
+        parsed = urlparse(raw)
+        if parsed.password:
+            return parsed.password
+    except ValueError:
+        pass
+    return ""
 
 
 class DebugTracker:
@@ -359,6 +424,20 @@ def _clamp_timeout(value: object, default: int = DEFAULT_READ_TIMEOUT) -> int:
     except (TypeError, ValueError):
         return default
     return max(5, min(600, parsed))
+
+
+def _safe_int(value: object, default: int) -> int:
+    try:
+        return int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_float(value: object, default: float) -> float:
+    try:
+        return float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return default
 
 
 def _write_atomic(path: Path, content: str) -> bool:
@@ -483,8 +562,10 @@ class AppConfig:
             active_id = profiles[0].id
 
         default_sc = "<Primary><Alt>p" if sys.platform != "win32" else "Ctrl+Alt+P"
+        raw_opacity = raw.get("surface_opacity", 0.86)
+        opacity_val = 0.86 if raw_opacity in (None, "") else _safe_float(raw_opacity, 0.86)
         return cls(
-            version=int(raw.get("version", 2) or 2),
+            version=_safe_int(raw.get("version", 2), 2),
             active_profile_id=active_id,
             profiles=profiles,
             enable_persian_output=bool(raw.get("enable_persian_output", False)),
@@ -494,9 +575,9 @@ class AppConfig:
             shortcut_applied=str(raw.get("shortcut_applied", "") or "").strip(),
             autostart=bool(raw.get("autostart", False)),
             accent_color=str(raw.get("accent_color", "#8b5cf6") or "#8b5cf6"),
-            surface_opacity=max(0.55, min(0.98, float(raw.get("surface_opacity", 0.86) or 0.86))),
-            window_width=max(MIN_WINDOW_WIDTH, int(raw.get("window_width", DEFAULT_WINDOW_WIDTH) or DEFAULT_WINDOW_WIDTH)),
-            window_height=max(MIN_WINDOW_HEIGHT, int(raw.get("window_height", DEFAULT_EXPANDED_HEIGHT) or DEFAULT_EXPANDED_HEIGHT)),
+            surface_opacity=max(0.55, min(0.98, opacity_val)),
+            window_width=max(MIN_WINDOW_WIDTH, _safe_int(raw.get("window_width"), DEFAULT_WINDOW_WIDTH)),
+            window_height=max(MIN_WINDOW_HEIGHT, _safe_int(raw.get("window_height"), DEFAULT_EXPANDED_HEIGHT)),
         )
 
 
@@ -644,6 +725,19 @@ def is_local_url(base_url: str) -> bool:
     return host in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
 
 
+def _collect_all_secrets(config: Config) -> tuple[str, ...]:
+    """Collect every configured API key and embedded URL/proxy password across all profiles."""
+    secrets: list[str] = []
+    for prof in config.data.profiles:
+        if prof.api_key and prof.api_key.strip():
+            secrets.append(prof.api_key.strip())
+        for url in (prof.base_url, prof.proxy):
+            pw = _extract_url_password(url)
+            if pw:
+                secrets.append(pw)
+    return tuple(secrets)
+
+
 def build_debug_info(
     config: Config,
     tracker: DebugTracker,
@@ -652,7 +746,9 @@ def build_debug_info(
 ) -> str:
     """Build a sanitized diagnostic report safe to copy into bug reports."""
     active = config.active_profile
+    all_secrets = _collect_all_secrets(config)
     session_type = os.environ.get("XDG_SESSION_TYPE", "unknown")
+    safe_base_url = sanitize_text(active.base_url, secrets=all_secrets)
     lines = [
         f"{APP_NAME} v{APP_VERSION}",
         f"OS: {platform.system()} {platform.release()} ({platform.machine()})",
@@ -663,7 +759,7 @@ def build_debug_info(
         f"Shortcut: {config.data.shortcut or '(disabled)'}",
         f"PySocks installed: {has_socks_support()}",
         (
-            f"Active profile: {active.name} | base_url={active.base_url} | "
+            f"Active profile: {active.name} | base_url={safe_base_url} | "
             f"model={active.model} | timeout={active.timeout}s | "
             f"proxy={'set' if active.proxy else 'none'} | "
             f"disable_thinking={active.disable_thinking} | "
@@ -671,7 +767,7 @@ def build_debug_info(
             f"api_key={'set' if active.api_key else 'empty'}"
         ),
         "--- Last Error ---",
-        tracker.last_error,
+        sanitize_text(tracker.last_error, secrets=all_secrets),
     ]
 
     target_log = Path(log_file) if log_file is not None else LOG_FILE
@@ -680,13 +776,12 @@ def build_debug_info(
             tail = target_log.read_text(encoding="utf-8", errors="replace").splitlines()[-12:]
             if tail:
                 lines.append("--- Recent Log Tail (sanitized) ---")
-                secret = active.api_key
                 for line in tail:
-                    lines.append(sanitize_text(line, secret))
+                    lines.append(sanitize_text(line, secrets=all_secrets))
         except OSError:
             pass
 
-    return sanitize_text("\n".join(lines), active.api_key)
+    return sanitize_text("\n".join(lines), secrets=all_secrets)
 
 
 # ---------------------------------------------------------------------------
@@ -775,6 +870,64 @@ def _parse_gsettings_list(raw_stdout: str) -> list[str]:
     return []
 
 
+def to_gtk_accelerator(accel: str) -> str:
+    """Convert 'Ctrl+Alt+P' or '<Primary><Alt>p' into GNOME GTK accelerator syntax."""
+    raw = (accel or "").strip()
+    if not raw:
+        return ""
+    if "<" in raw and ">" in raw:
+        tokens = re.findall(r"<[^>]+>|[^<>]+", raw)
+    else:
+        tokens = [t.strip() for t in re.split(r"[+\s]+", raw) if t.strip()]
+
+    mod_map = {
+        "<control>": "<Primary>",
+        "<ctrl>": "<Primary>",
+        "<primary>": "<Primary>",
+        "ctrl": "<Primary>",
+        "control": "<Primary>",
+        "primary": "<Primary>",
+        "cmd": "<Primary>",
+        "command": "<Primary>",
+        "<alt>": "<Alt>",
+        "alt": "<Alt>",
+        "option": "<Alt>",
+        "<shift>": "<Shift>",
+        "shift": "<Shift>",
+        "<super>": "<Super>",
+        "<meta>": "<Super>",
+        "super": "<Super>",
+        "meta": "<Super>",
+        "win": "<Super>",
+        "windows": "<Super>",
+    }
+    mods: set[str] = set()
+    keys: list[str] = []
+    for tok in tokens:
+        mapped = mod_map.get(tok.lower())
+        if mapped:
+            mods.add(mapped)
+        elif tok:
+            keys.append(tok.lower() if len(tok) == 1 else tok)
+    ordered = sorted(mods, key=lambda m: _MOD_ORDER.get(m, 99))
+    return "".join(ordered) + "".join(keys)
+
+
+def resolve_python_executable(entry_script: str = "prompt_helper.py", fallback_script: str = "finglish.py") -> str:
+    """Build a launch command for both frozen binaries and source/venv runs."""
+    if getattr(sys, "frozen", False):
+        return shlex.quote(os.path.abspath(sys.executable))
+    base_dir = Path(__file__).resolve().parent
+    entry = base_dir / entry_script
+    if not entry.exists() and fallback_script:
+        entry = base_dir / fallback_script
+    python_bin = sys.executable or "/usr/bin/python3"
+    # Preserve active virtualenv Python; only fall back to /usr/bin/python3 if sys.executable is missing.
+    if not python_bin or not os.path.exists(python_bin):
+        python_bin = "/usr/bin/python3" if os.path.exists("/usr/bin/python3") else "python3"
+    return f"{shlex.quote(python_bin)} {shlex.quote(str(entry))}"
+
+
 class ShortcutManager:
     """Applies and checks GNOME custom global shortcuts via gsettings (Linux)."""
 
@@ -782,12 +935,14 @@ class ShortcutManager:
         self,
         custom_path: str = GNOME_SHORTCUT_PATH,
         launch_cmd_override: str | None = None,
+        legacy_paths: tuple[str, ...] = LEGACY_GNOME_SHORTCUT_PATHS,
     ) -> None:
         self.schema_media = "org.gnome.settings-daemon.plugins.media-keys"
         self.schema_custom = (
             "org.gnome.settings-daemon.plugins.media-keys.custom-keybinding"
         )
         self.custom_path = custom_path
+        self.legacy_paths = tuple(legacy_paths)
         self._launch_cmd_override = launch_cmd_override
 
     @staticmethod
@@ -816,21 +971,12 @@ class ShortcutManager:
         return True, proc.stdout.strip()
 
     def build_launch_command(self) -> str:
-        """Build a shell-safe launch command for both frozen binaries and source runs."""
+        """Build a shell-safe toggle launch command for both frozen binaries and source runs."""
         if self._launch_cmd_override:
             return self._launch_cmd_override
-        if getattr(sys, "frozen", False):
-            return shlex.quote(os.path.abspath(sys.executable))
+        return f"{resolve_python_executable()} --toggle"
 
-        entry = Path(__file__).resolve().parent / "prompt_helper.py"
-        if not entry.exists():
-            entry = Path(__file__).resolve().parent / "finglish.py"
-        python_bin = sys.executable or "/usr/bin/python3"
-        if os.path.exists("/usr/bin/python3") and "/usr/bin/python3" not in python_bin:
-            python_bin = "/usr/bin/python3"
-        return f"{shlex.quote(python_bin)} {shlex.quote(str(entry))}"
-
-    def find_conflict(self, accel: str) -> str | None:
+    def find_conflict(self, accel: str, *, include_legacy: bool = False) -> str | None:
         """Check if another GNOME shortcut already uses `accel`."""
         if not self.is_supported():
             return None
@@ -838,10 +984,14 @@ class ShortcutManager:
         if not canon:
             return None
 
+        own_paths = {self.custom_path.rstrip("/")}
+        if not include_legacy:
+            own_paths.update(p.rstrip("/") for p in self.legacy_paths)
+
         ok, out = self._run_gsettings(["get", self.schema_media, "custom-keybindings"])
         if ok:
             for path in _parse_gsettings_list(out):
-                if path.rstrip("/") == self.custom_path.rstrip("/"):
+                if path.rstrip("/") in own_paths:
                     continue
                 ok_b, binding = self._run_gsettings(
                     ["get", f"{self.schema_custom}:{path}", "binding"]
@@ -878,17 +1028,18 @@ class ShortcutManager:
         return None
 
     def apply(self, accel: str) -> tuple[bool, str]:
-        """Merge our custom keybinding into GNOME without touching other shortcuts."""
+        """Merge our custom keybinding into GNOME without touching unrelated shortcuts."""
         if not self.is_supported():
             return False, "GNOME global shortcuts are only supported on Linux."
 
-        clean = accel.strip()
+        clean = to_gtk_accelerator(accel)
         ok, out = self._run_gsettings(["get", self.schema_media, "custom-keybindings"])
         if not ok:
             return False, out
 
         paths = _parse_gsettings_list(out)
         path_norm = self.custom_path.rstrip("/")
+        legacy_norms = {p.rstrip("/") for p in self.legacy_paths}
 
         if not clean:
             merged = [p for p in paths if p.rstrip("/") != path_norm]
@@ -901,9 +1052,9 @@ class ShortcutManager:
                     return False, msg
             return True, "Global shortcut cleared."
 
-        merged = list(paths)
-        if not any(p.rstrip("/") == path_norm for p in merged):
-            merged.append(self.custom_path)
+        # Preserve all unrelated shortcuts; upgrade our own legacy path to the new path cleanly.
+        merged = [p for p in paths if p.rstrip("/") not in legacy_norms and p.rstrip("/") != path_norm]
+        merged.append(self.custom_path)
 
         list_str = "[" + ", ".join(repr(p) for p in merged) + "]"
         ok_list, msg_list = self._run_gsettings(
@@ -930,7 +1081,10 @@ class ShortcutManager:
 # ---------------------------------------------------------------------------
 
 class AutostartManager:
-    """Cross-platform launch-on-login helper (Linux XDG + Windows Startup)."""
+    """Cross-platform launch-on-login helper (Linux XDG + Windows HKCU\\...\\Run)."""
+
+    WIN_RUN_SUBKEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+    WIN_RUN_VALUE = "PromptHelper"
 
     def __init__(self, launch_cmd_override: str | None = None) -> None:
         self._launch_cmd_override = launch_cmd_override
@@ -938,18 +1092,11 @@ class AutostartManager:
     def _launch_command(self) -> str:
         if self._launch_cmd_override:
             return self._launch_cmd_override
-        if getattr(sys, "frozen", False):
-            return shlex.quote(os.path.abspath(sys.executable))
-        entry = Path(__file__).resolve().parent / "prompt_helper.py"
-        if not entry.exists():
-            entry = Path(__file__).resolve().parent / "finglish.py"
-        python_bin = sys.executable or "/usr/bin/python3"
-        if sys.platform != "win32" and os.path.exists("/usr/bin/python3") and "/usr/bin/python3" not in python_bin:
-            python_bin = "/usr/bin/python3"
-        return f"{shlex.quote(python_bin)} {shlex.quote(str(entry))}"
+        return resolve_python_executable()
 
     @property
     def target_path(self) -> Path:
+        """Legacy Startup-folder path (checked for clean migration on Windows; primary on Linux)."""
         if sys.platform == "win32":
             startup = Path(
                 os.environ.get("APPDATA") or (Path.home() / "AppData" / "Roaming")
@@ -960,28 +1107,86 @@ class AutostartManager:
         ) / "autostart"
         return xdg_autostart / f"{APP_SLUG}.desktop"
 
+    def _win_read_run(self) -> str | None:
+        if sys.platform != "win32":
+            return None
+        try:
+            import winreg
+
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.WIN_RUN_SUBKEY, 0, winreg.KEY_READ) as key:
+                val, _ = winreg.QueryValueEx(key, self.WIN_RUN_VALUE)
+                return str(val)
+        except OSError:
+            return None
+
+    def _win_write_run(self, command: str | None) -> tuple[bool, str]:
+        if sys.platform != "win32":
+            return False, "Windows Registry autostart is only supported on Windows."
+        try:
+            import winreg
+
+            with winreg.CreateKeyEx(
+                winreg.HKEY_CURRENT_USER,
+                self.WIN_RUN_SUBKEY,
+                0,
+                winreg.KEY_SET_VALUE,
+            ) as key:
+                if command:
+                    winreg.SetValueEx(key, self.WIN_RUN_VALUE, 0, winreg.REG_SZ, command)
+                else:
+                    try:
+                        winreg.DeleteValue(key, self.WIN_RUN_VALUE)
+                    except FileNotFoundError:
+                        pass
+            return True, "Launch on login updated."
+        except OSError as exc:
+            return False, f"Could not update Windows startup Registry entry: {exc}"
+
     def is_enabled(self) -> bool:
+        if sys.platform == "win32":
+            return bool(self._win_read_run()) or self.target_path.exists()
         return self.target_path.exists()
 
     def set_enabled(self, enabled: bool) -> tuple[bool, str]:
-        target = self.target_path
         try:
+            if sys.platform == "win32":
+                cmd_value: str | None = None
+                if enabled:
+                    if self._launch_cmd_override:
+                        cmd_value = self._launch_cmd_override
+                    else:
+                        exe = (
+                            os.path.abspath(sys.executable)
+                            if getattr(sys, "frozen", False)
+                            else (sys.executable or "pythonw.exe")
+                        )
+                        script = (
+                            ""
+                            if getattr(sys, "frozen", False)
+                            else f' "{Path(__file__).resolve().parent / "prompt_helper.py"}"'
+                        )
+                        cmd_value = f'"{exe}"{script} --minimized'
+                ok, msg = self._win_write_run(cmd_value)
+                # Remove any legacy Startup .cmd file so we never double-launch on login.
+                if ok and self.target_path.exists():
+                    try:
+                        self.target_path.unlink()
+                    except OSError:
+                        pass
+                return ok, ("Launch on login enabled." if enabled else "Launch on login disabled.") if ok else msg
+
+            target = self.target_path
             if enabled:
                 target.parent.mkdir(parents=True, exist_ok=True)
-                if sys.platform == "win32":
-                    exe = os.path.abspath(sys.executable) if getattr(sys, "frozen", False) else sys.executable
-                    script = "" if getattr(sys, "frozen", False) else f' "{Path(__file__).resolve().parent / "prompt_helper.py"}"'
-                    content = f'@echo off\r\nstart "" "{exe}"{script} --minimized\r\n'
-                else:
-                    content = (
-                        "[Desktop Entry]\n"
-                        "Type=Application\n"
-                        f"Name={APP_NAME}\n"
-                        "Comment=Multilingual AI prompt optimizer and translator\n"
-                        f"Exec={self._launch_command()} --minimized\n"
-                        "Terminal=false\n"
-                        "X-GNOME-Autostart-enabled=true\n"
-                    )
+                content = (
+                    "[Desktop Entry]\n"
+                    "Type=Application\n"
+                    f"Name={APP_NAME}\n"
+                    "Comment=Multilingual AI prompt optimizer and translator\n"
+                    f"Exec={self._launch_command()} --minimized\n"
+                    "Terminal=false\n"
+                    "X-GNOME-Autostart-enabled=true\n"
+                )
                 target.write_text(content, encoding="utf-8")
                 return True, "Launch on login enabled."
             if target.exists():
@@ -992,11 +1197,18 @@ class AutostartManager:
 
 
 # ---------------------------------------------------------------------------
-# Single-Instance IPC (Cross-Platform Local Socket)
+# Single-Instance IPC (Per-User Cross-Platform Local Socket)
 # ---------------------------------------------------------------------------
 
 def single_instance_server_name() -> str:
-    return f"{APP_SLUG}-instance-v2"
+    """Return a per-user IPC server name (isolated on multi-user Linux and Windows)."""
+    if sys.platform == "win32":
+        user = os.environ.get("USERNAME") or os.environ.get("USER") or str(os.getuid() if hasattr(os, "getuid") else "user")
+        sid = os.environ.get("USERDOMAIN", "")
+        digest = hashlib.sha256(f"{sid}\\{user}".encode("utf-8", errors="ignore")).hexdigest()[:12]
+        return f"{APP_SLUG}-v2-{digest}"
+    uid = os.getuid() if hasattr(os, "getuid") else 0
+    return f"{APP_SLUG}-v2-{uid}"
 
 
 # ---------------------------------------------------------------------------
@@ -1169,24 +1381,47 @@ def _strip_markdown_fences(text: str) -> str:
 
 
 def _extract_json_dict(text: str) -> dict[str, Any] | None:
-    cleaned = _strip_markdown_fences(text)
+    raw = (text or "").strip()
+    if not raw:
+        return None
+
+    decoder = json.JSONDecoder()
+    # First try direct JSON parsing on raw text so embedded ``` fences inside JSON strings are preserved.
     try:
-        parsed = json.loads(cleaned)
+        parsed = json.loads(raw)
         if isinstance(parsed, dict):
             return parsed
     except json.JSONDecodeError:
         pass
 
-    decoder = json.JSONDecoder()
-    pos = cleaned.find("{")
+    pos = raw.find("{")
     while pos != -1:
         try:
-            obj, _ = decoder.raw_decode(cleaned, pos)
+            obj, _ = decoder.raw_decode(raw, pos)
             if isinstance(obj, dict):
                 return obj
         except json.JSONDecodeError:
             pass
-        pos = cleaned.find("{", pos + 1)
+        pos = raw.find("{", pos + 1)
+
+    # Finally retry after stripping outer/prose markdown code fences.
+    cleaned = _strip_markdown_fences(raw)
+    if cleaned != raw:
+        try:
+            parsed = json.loads(cleaned)
+            if isinstance(parsed, dict):
+                return parsed
+        except json.JSONDecodeError:
+            pass
+        pos = cleaned.find("{")
+        while pos != -1:
+            try:
+                obj, _ = decoder.raw_decode(cleaned, pos)
+                if isinstance(obj, dict):
+                    return obj
+            except json.JSONDecodeError:
+                pass
+            pos = cleaned.find("{", pos + 1)
     return None
 
 
@@ -1262,6 +1497,17 @@ def _parse_sse_response(
     return "".join(chunks), finish_reason
 
 
+def _cancelable_sleep(seconds: float, cancel_event: threading.Event | None) -> None:
+    """Sleep up to `seconds`, waking immediately if `cancel_event` is set."""
+    if seconds <= 0:
+        return
+    if cancel_event is not None:
+        if cancel_event.wait(timeout=seconds):
+            raise APIError("Cancelled.", retryable=False)
+    else:
+        time.sleep(seconds)
+
+
 def _post_with_retries_and_fallbacks(
     *,
     profile: ProfileConfig,
@@ -1291,6 +1537,7 @@ def _post_with_retries_and_fallbacks(
 
     use_stream = bool(profile.use_stream)
     json_mode = bool(use_json_mode and profile.use_json_mode)
+    disable_thinking = bool(profile.disable_thinking)
     fallbacks: list[str] = []
 
     attempt = 0
@@ -1310,7 +1557,7 @@ def _post_with_retries_and_fallbacks(
                 payload["stream"] = True
             if json_mode:
                 payload["response_format"] = {"type": "json_object"}
-            if profile.disable_thinking:
+            if disable_thinking:
                 payload["reasoning_effort"] = "low"
 
             try:
@@ -1326,7 +1573,7 @@ def _post_with_retries_and_fallbacks(
                 if debug_tracker:
                     debug_tracker.record("NetworkError", f"{endpoint} ({payload['model']}): {err.message}", profile.api_key)
                 if err.retryable and attempt < max_attempts:
-                    time.sleep(min(4.0, 1.5 * attempt))
+                    _cancelable_sleep(min(4.0, 1.5 * attempt), cancel_event)
                     continue
                 raise err from exc
 
@@ -1336,6 +1583,10 @@ def _post_with_retries_and_fallbacks(
                 if json_mode:
                     json_mode = False
                     fallbacks.append("disabled response_format json_object")
+                    switched = True
+                elif disable_thinking:
+                    disable_thinking = False
+                    fallbacks.append("disabled reasoning_effort")
                     switched = True
                 elif use_stream:
                     use_stream = False
@@ -1352,38 +1603,47 @@ def _post_with_retries_and_fallbacks(
                 if debug_tracker:
                     debug_tracker.record("HTTPError", f"{endpoint} ({payload['model']}): {err.message}", profile.api_key)
                 if err.retryable and attempt < max_attempts:
-                    time.sleep(err.retry_after if err.retry_after else min(4.0, 1.5 * attempt))
+                    delay = err.retry_after if err.retry_after else min(4.0, 1.5 * attempt)
+                    _cancelable_sleep(delay, cancel_event)
                     continue
                 raise err
 
-            # Decode response strictly as UTF-8 (fixes ISO-8859-1 mojibake when charset is omitted)
-            if use_stream and "text/event-stream" in (resp.headers.get("Content-Type") or "").lower():
-                content, finish_reason = _parse_sse_response(
-                    resp,
-                    cancel_event=cancel_event,
-                    on_progress=on_progress,
-                )
-                resp.close()
-                if not content.strip():
-                    raise APIError(
-                        f"The model returned empty content (finish_reason: {finish_reason or 'empty'}). "
-                        "If this is a thinking model, try enabling 'Disable thinking' in Settings."
-                    )
-                return content, fallbacks, finish_reason
-
-            ctype = (resp.headers.get("Content-Type") or "").lower()
-            if "charset=" not in ctype:
-                resp.encoding = "utf-8"
             try:
-                data = resp.json()
-            except ValueError as exc:
-                snippet = " ".join((resp.text or "").strip().split())[:180]
-                raise APIError(f"Provider returned non-JSON response: {snippet or exc}") from exc
+                # Decode response strictly as UTF-8 (fixes ISO-8859-1 mojibake when charset is omitted)
+                if use_stream and "text/event-stream" in (resp.headers.get("Content-Type") or "").lower():
+                    content, finish_reason = _parse_sse_response(
+                        resp,
+                        cancel_event=cancel_event,
+                        on_progress=on_progress,
+                    )
+                    if not content.strip():
+                        raise APIError(
+                            f"The model returned empty content (finish_reason: {finish_reason or 'empty'}). "
+                            "If this is a thinking model, try enabling 'Disable thinking' in Settings."
+                        )
+                    return content, fallbacks, finish_reason
+
+                ctype = (resp.headers.get("Content-Type") or "").lower()
+                if "charset=" not in ctype:
+                    resp.encoding = "utf-8"
+                try:
+                    data = resp.json()
+                except ValueError as exc:
+                    snippet = " ".join((resp.text or "").strip().split())[:180]
+                    raise APIError(f"Provider returned non-JSON response: {snippet or exc}") from exc
+
+                content, finish_reason = _extract_content_from_json_response(data)
+                return content, fallbacks, finish_reason
+            except requests.exceptions.RequestException as exc:
+                err = _format_network_error(exc, profile.base_url, profile.timeout)
+                if debug_tracker:
+                    debug_tracker.record("StreamError", f"{endpoint} ({payload['model']}): {err.message}", profile.api_key)
+                if err.retryable and attempt < max_attempts:
+                    _cancelable_sleep(min(4.0, 1.5 * attempt), cancel_event)
+                    continue
+                raise err from exc
             finally:
                 resp.close()
-
-            content, finish_reason = _extract_content_from_json_response(data)
-            return content, fallbacks, finish_reason
 
         raise APIError("Request failed after retries.")
 
@@ -1427,7 +1687,7 @@ def request_conversion(
         # Retry once with explicit plain-text delimiter prompt when JSON mode fails
         fallback_msgs = [
             {"role": "system", "content": build_fallback_system_prompt(requested)},
-            {"role": "user", "content": build_user_message(clean_text, requested)},
+            {"role": "user", "content": build_fallback_user_message(clean_text, requested)},
         ]
         try:
             raw2, _fb2, fr2 = _post_with_retries_and_fallbacks(
@@ -1443,8 +1703,9 @@ def request_conversion(
             parsed2 = parse_conversion_response(raw2, requested, finish_reason=fr2)
             if not parsed2.raw_fallback:
                 return parsed2
-        except APIError:
-            pass
+        except APIError as exc:
+            if exc.message == "Cancelled.":
+                raise
     return result
 
 

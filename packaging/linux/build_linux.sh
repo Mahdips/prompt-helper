@@ -31,7 +31,7 @@ cp -a "${ROOT_DIR}/dist/PromptHelper/." "${STAGE_TAR}/PromptHelper/"
 cp "${ROOT_DIR}/assets/prompt-helper.svg" "${STAGE_TAR}/PromptHelper/prompt-helper.svg"
 cp "${ROOT_DIR}/README.md" "${ROOT_DIR}/LICENSE" "${STAGE_TAR}/PromptHelper/"
 
-TAR_NAME="PromptHelper-linux-x86_64.tar.gz"
+TAR_NAME="PromptHelper-linux-${ARCH}.tar.gz"
 tar -C "${STAGE_TAR}" -czf "${ROOT_DIR}/dist/${TAR_NAME}" PromptHelper
 echo "==> Created dist/${TAR_NAME}"
 

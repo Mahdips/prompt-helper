@@ -292,5 +292,127 @@ class TestPyQt6GUIResponsiveness(unittest.TestCase):
             win.close()
 
 
+class TestSecurityAndCrossPlatformRegressions(unittest.TestCase):
+    def test_sanitization_redacts_all_profiles_url_passwords_and_query_keys(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            cfg = core.Config(config_dir=Path(td))
+            p1 = core.ProfileConfig(
+                name="Primary",
+                base_url="https://user:superurlpass@api.example.com/v1",
+                api_key="sk-primary-secret-abcdef123456",
+                model="gpt-4o-mini",
+            )
+            p2 = core.ProfileConfig(
+                name="Secondary",
+                base_url="https://api.other.com/v1",
+                api_key="sk-other-profile-secret-987654321",
+                proxy="http://proxyuser:myproxypass@127.0.0.1:7890",
+                model="GLM-5.4",
+            )
+            cfg.data.profiles = [p1, p2]
+            cfg.data.active_profile_id = p1.id
+
+            tracker = core.DebugTracker()
+            raw_err = (
+                "Failed with key sk-other-profile-secret-987654321 via "
+                "http://proxyuser:myproxypass@127.0.0.1:7890 and "
+                "https://generativelanguage.googleapis.com/v1beta?key=fake_query_token_1234567890 "
+                "Incorrect API key provided: fake_echoed_key_999999999"
+            )
+            tracker.record("HTTPError", raw_err)
+            log_file = Path(td) / "app.log"
+            log_file.write_text(raw_err + "\n", encoding="utf-8")
+
+            dbg = core.build_debug_info(cfg, tracker, log_file=log_file)
+            for leaked in (
+                "sk-primary-secret-abcdef123456",
+                "sk-other-profile-secret-987654321",
+                "superurlpass",
+                "myproxypass",
+                "fake_query_token_1234567890",
+                "fake_echoed_key_999999999",
+            ):
+                self.assertNotIn(leaked, dbg)
+            self.assertIn("[REDACTED]", dbg)
+
+    def test_json_with_embedded_code_fences_is_parsed_cleanly(self) -> None:
+        raw = json.dumps(
+            {
+                "prompt": "Explain this snippet:\n```python\nprint('hello')\n```\nClearly.",
+                "persian": "این کد را توضیح بده:\n```python\nprint('hello')\n```",
+            },
+            ensure_ascii=False,
+        )
+        res = core.parse_conversion_response(raw, ("prompt", "persian"))
+        self.assertFalse(res.raw_fallback)
+        self.assertIn("```python", res.prompt)
+        self.assertIn("```python", res.persian)
+
+    def test_malformed_config_values_do_not_crash_startup(self) -> None:
+        cfg = core.AppConfig.from_dict(
+            {
+                "version": "not-an-int",
+                "surface_opacity": "bad-float",
+                "window_width": None,
+                "window_height": "oops",
+                "profiles": [{"name": "Test", "timeout": "NaN"}],
+            }
+        )
+        self.assertEqual(cfg.version, 2)
+        self.assertAlmostEqual(cfg.surface_opacity, 0.86)
+        self.assertGreaterEqual(cfg.window_width, core.MIN_WINDOW_WIDTH)
+        self.assertGreaterEqual(cfg.window_height, core.MIN_WINDOW_HEIGHT)
+
+    def test_gtk_accelerator_and_shortcut_command_include_toggle(self) -> None:
+        self.assertEqual(core.to_gtk_accelerator("Ctrl+Alt+P"), "<Primary><Alt>p")
+        self.assertEqual(core.to_gtk_accelerator("<Control><Shift>k"), "<Primary><Shift>k")
+        mgr = core.ShortcutManager(launch_cmd_override=None)
+        self.assertTrue(mgr.build_launch_command().endswith(" --toggle"))
+
+    def test_sse_stream_error_is_caught_and_closed(self) -> None:
+        import requests
+
+        class FailingStreamResponse(FakeResponse):
+            def iter_lines(self, decode_unicode: bool = False):
+                yield b'data: {"choices":[{"delta":{"content":"hi"}}]}\n'
+                raise requests.exceptions.ReadTimeout("stream stalled")
+
+        closed_flag = {"closed": False}
+
+        def fake_post(self_sess, url, headers=None, json=None, timeout=None, stream=False):
+            r = FailingStreamResponse(status_code=200, content_type="text/event-stream")
+            orig_close = r.close
+
+            def _mark_closed():
+                closed_flag["closed"] = True
+                orig_close()
+
+            r.close = _mark_closed
+            return r
+
+        prof = core.ProfileConfig(
+            name="Local",
+            base_url="http://127.0.0.1:9999/v1",
+            model="demo",
+            use_stream=True,
+        )
+        with patch("requests.Session.post", fake_post):
+            with self.assertRaises(core.APIError):
+                core.request_conversion(profile=prof, text="Hello", enabled_outputs=("prompt",))
+        self.assertTrue(closed_flag["closed"])
+
+    def test_cancelable_sleep_wakes_immediately(self) -> None:
+        import threading
+        import time
+
+        ev = threading.Event()
+        ev.set()
+        t0 = time.monotonic()
+        with self.assertRaises(core.APIError) as ctx:
+            core._cancelable_sleep(10.0, ev)
+        self.assertEqual(ctx.exception.message, "Cancelled.")
+        self.assertLess(time.monotonic() - t0, 0.5)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -75,7 +75,9 @@ def main(argv: list[str] | None = None) -> int:
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(APP_VERSION)
-    app.setQuitOnLastWindowClosed(False)
+
+    has_tray = QSystemTrayIcon.isSystemTrayAvailable()
+    app.setQuitOnLastWindowClosed(not has_tray)
 
     if args.toggle and _notify_existing_instance("TOGGLE"):
         return 0
@@ -113,7 +115,7 @@ def main(argv: list[str] | None = None) -> int:
     app.setWindowIcon(icon)
 
     tray: QSystemTrayIcon | None = None
-    if QSystemTrayIcon.isSystemTrayAvailable():
+    if has_tray:
         tray = QSystemTrayIcon(icon, app)
         tray.setToolTip(f"{APP_NAME} — Multilingual AI Prompt Optimizer")
         menu = QMenu()

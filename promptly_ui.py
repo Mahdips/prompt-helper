@@ -428,6 +428,37 @@ class ConvertWorker(QThread):
                 self.succeeded.emit(res)
 
 
+class ProbeWorker(QThread):
+    """Runs 'Fetch Models' or 'Test Connection' off the Qt main thread."""
+
+    finished_result = pyqtSignal(str, bool, object)
+
+    def __init__(
+        self,
+        mode: str,
+        profile: ProfileConfig,
+        debug_tracker: DebugTracker,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._mode = mode
+        self._profile = ProfileConfig.from_dict(profile.__dict__)
+        self._debug_tracker = debug_tracker
+
+    def run(self) -> None:
+        try:
+            if self._mode == "models":
+                models = fetch_available_models(self._profile, self._debug_tracker)
+                self.finished_result.emit("models", True, models)
+            else:
+                ms, _fb = test_api_connection(self._profile, self._debug_tracker)
+                self.finished_result.emit("test", True, ms)
+        except APIError as exc:
+            self.finished_result.emit(self._mode, False, exc.message)
+        except Exception as exc:
+            self.finished_result.emit(self._mode, False, str(exc))
+
+
 # ---------------------------------------------------------------------------
 # Multi-Provider & Output Settings Dialog
 # ---------------------------------------------------------------------------
@@ -455,6 +486,7 @@ class SettingsDialog(QDialog):
         ]
         self._active_id: str = config.data.active_profile_id
         self._loading_form = False
+        self._probe_worker: ProbeWorker | None = None
 
         self.setObjectName("SettingsDialog")
         self.setWindowTitle(f"{APP_NAME} — Settings")
@@ -730,12 +762,15 @@ class SettingsDialog(QDialog):
         self.ed_name.setText(prof.name)
         self.ed_url.setText(prof.base_url)
         self.ed_key.setText(prof.api_key)
+        self.cmb_model.clear()
+        self.cmb_model.addItem(prof.model)
         self.cmb_model.setCurrentText(prof.model)
         self.spn_timeout.setValue(prof.timeout)
         self.ed_proxy.setText(prof.proxy)
         self.chk_stream.setChecked(prof.use_stream)
         self.chk_json.setChecked(prof.use_json_mode)
         self.chk_no_think.setChecked(prof.disable_thinking)
+        self.lbl_test_result.setText("")
         self._loading_form = False
 
     def _sync_form_to_selected(self) -> None:
@@ -804,27 +839,34 @@ class SettingsDialog(QDialog):
             self._active_id = self._profiles[0].id
             self._load_profile_list()
 
+    def _stop_probe_worker(self) -> None:
+        if self._probe_worker is not None and self._probe_worker.isRunning():
+            self._probe_worker.finished_result.disconnect()
+            self._probe_worker.wait(2000)
+        self._probe_worker = None
+        self.btn_fetch_models.setEnabled(True)
+        self.btn_test.setEnabled(True)
+
+    def done(self, result: int) -> None:
+        self._stop_probe_worker()
+        super().done(result)
+
     def _on_fetch_models(self) -> None:
         self._sync_form_to_selected()
         row = self.profile_list.currentRow()
         if not (0 <= row < len(self._profiles)):
             return
         prof = self._profiles[row]
+        if not prof.base_url.strip():
+            self.lbl_test_result.setText("Base URL is empty.")
+            return
+        self._stop_probe_worker()
         self.btn_fetch_models.setEnabled(False)
         self.lbl_test_result.setText("Fetching models...")
-        QApplication.processEvents()
-        try:
-            models = fetch_available_models(prof, self.debug_tracker)
-            current = self.cmb_model.currentText()
-            self.cmb_model.clear()
-            self.cmb_model.addItems(models)
-            if current:
-                self.cmb_model.setCurrentText(current)
-            self.lbl_test_result.setText(f"Loaded {len(models)} models.")
-        except APIError as exc:
-            self.lbl_test_result.setText(exc.message)
-        finally:
-            self.btn_fetch_models.setEnabled(True)
+        worker = ProbeWorker("models", prof, self.debug_tracker, parent=self)
+        worker.finished_result.connect(self._on_probe_finished)
+        self._probe_worker = worker
+        worker.start()
 
     def _on_test_connection(self) -> None:
         self._sync_form_to_selected()
@@ -832,16 +874,38 @@ class SettingsDialog(QDialog):
         if not (0 <= row < len(self._profiles)):
             return
         prof = self._profiles[row]
+        if not prof.base_url.strip() or not prof.model.strip():
+            self.lbl_test_result.setText("Base URL and Model are required.")
+            return
+        self._stop_probe_worker()
         self.btn_test.setEnabled(False)
         self.lbl_test_result.setText("Testing...")
-        QApplication.processEvents()
-        try:
-            ms, _fb = test_api_connection(prof, self.debug_tracker)
-            self.lbl_test_result.setText(f"Connected ({ms} ms).")
-        except APIError as exc:
-            self.lbl_test_result.setText(exc.message)
-        finally:
-            self.btn_test.setEnabled(True)
+        worker = ProbeWorker("test", prof, self.debug_tracker, parent=self)
+        worker.finished_result.connect(self._on_probe_finished)
+        self._probe_worker = worker
+        worker.start()
+
+    def _on_probe_finished(self, mode: str, ok: bool, payload: object) -> None:
+        self.btn_fetch_models.setEnabled(True)
+        self.btn_test.setEnabled(True)
+        if self._probe_worker is not None:
+            self._probe_worker.deleteLater()
+            self._probe_worker = None
+        if mode == "models":
+            if ok and isinstance(payload, list):
+                current = self.cmb_model.currentText()
+                self.cmb_model.clear()
+                self.cmb_model.addItems([str(m) for m in payload])
+                if current:
+                    self.cmb_model.setCurrentText(current)
+                self.lbl_test_result.setText(f"Loaded {len(payload)} models.")
+            else:
+                self.lbl_test_result.setText(str(payload))
+        else:
+            if ok:
+                self.lbl_test_result.setText(f"Connected ({payload} ms).")
+            else:
+                self.lbl_test_result.setText(str(payload))
 
     def _on_apply_shortcut(self) -> None:
         accel = self.ed_shortcut.text().strip()
@@ -853,7 +917,10 @@ class SettingsDialog(QDialog):
                 return
         ok, msg = self.shortcut_mgr.apply(accel)
         if ok:
-            self.config.set_shortcut(accel, applied=accel)
+            from promptly_core import to_gtk_accelerator
+
+            normalized = to_gtk_accelerator(accel)
+            self.ed_shortcut.setText(normalized)
             self.shortcut_apply_warning = ""
             QMessageBox.information(self, APP_NAME, msg)
         else:
@@ -867,6 +934,35 @@ class SettingsDialog(QDialog):
 
     def _on_save(self) -> None:
         self._sync_form_to_selected()
+        for prof in self._profiles:
+            if not prof.base_url.strip():
+                QMessageBox.warning(self, APP_NAME, f"Profile '{prof.name}' is missing a Base URL.")
+                return
+            if not prof.model.strip():
+                QMessageBox.warning(self, APP_NAME, f"Profile '{prof.name}' is missing a Model name.")
+                return
+
+        warnings: list[str] = []
+        new_sc = self.ed_shortcut.text().strip()
+        if new_sc != self.config.data.shortcut and ShortcutManager.is_supported():
+            conflict = self.shortcut_mgr.find_conflict(new_sc)
+            if conflict:
+                warnings.append(conflict)
+                QMessageBox.warning(self, APP_NAME, conflict)
+            else:
+                ok, msg = self.shortcut_mgr.apply(new_sc)
+                if ok:
+                    from promptly_core import to_gtk_accelerator
+
+                    normalized = to_gtk_accelerator(new_sc)
+                    self.config.data.shortcut = normalized
+                    self.config.data.shortcut_applied = normalized
+                else:
+                    warnings.append(msg)
+                    self.config.data.shortcut = new_sc
+        else:
+            self.config.data.shortcut = new_sc
+
         self.config.data.profiles = self._profiles
         self.config.data.active_profile_id = self._active_id
         self.config.data.enable_persian_output = self.chk_persian.isChecked()
@@ -875,24 +971,17 @@ class SettingsDialog(QDialog):
         self.config.data.autostart = self.chk_autostart.isChecked()
         self.config.data.accent_color = str(self.cmb_accent.currentData() or "#8b5cf6")
         self.config.data.surface_opacity = round(self.sld_opacity.value() / 100.0, 2)
-        new_sc = self.ed_shortcut.text().strip()
-        if new_sc != self.config.data.shortcut and ShortcutManager.is_supported():
-            conflict = self.shortcut_mgr.find_conflict(new_sc)
-            if conflict:
-                self.shortcut_apply_warning = conflict
-            else:
-                ok, msg = self.shortcut_mgr.apply(new_sc)
-                if ok:
-                    self.config.data.shortcut = new_sc
-                    self.config.data.shortcut_applied = new_sc
-                else:
-                    self.shortcut_apply_warning = msg
-                    self.config.data.shortcut = new_sc
-        else:
-            self.config.data.shortcut = new_sc
 
-        self.autostart_mgr.set_enabled(self.config.data.autostart)
-        self.config.save()
+        ok_auto, msg_auto = self.autostart_mgr.set_enabled(self.config.data.autostart)
+        if not ok_auto:
+            warnings.append(msg_auto)
+
+        try:
+            self.config.save()
+        except OSError as exc:
+            warnings.append(f"Could not save config: {exc}")
+
+        self.shortcut_apply_warning = " | ".join(warnings)
         self.accept()
 
 
@@ -1232,7 +1321,13 @@ class PromptHelperWindow(QWidget):
             label = label[:25] + "..."
         self.profile_badge.setText(label)
 
-    def sync_output_visibility(self) -> None:
+    def _safe_save_config(self) -> None:
+        try:
+            self.config.save()
+        except OSError as exc:
+            self._set_status(f"Could not save settings: {exc}", "warn")
+
+    def sync_output_visibility(self, *, allow_resize: bool = True) -> None:
         """Show/hide Persian and English cards based on Settings toggles."""
         en = self.config.data.enabled_outputs
         show_persian = "persian" in en
@@ -1253,7 +1348,7 @@ class PromptHelperWindow(QWidget):
             active_list.append("English")
         self.btn_outputs_quick.setText(f"Outputs ({len(active_list)})")
 
-        if self._outputs_expanded:
+        if allow_resize and self._outputs_expanded:
             self._resize_for_active_outputs()
 
     def _resize_for_active_outputs(self) -> None:
@@ -1266,18 +1361,28 @@ class PromptHelperWindow(QWidget):
             target_h = min(target_h, max_h)
         self.resize(max(self.width(), MIN_WINDOW_WIDTH), max(MIN_WINDOW_HEIGHT, target_h))
 
-    # --- Frameless Drag & Resize ---
+    # --- Frameless Drag & Resize (Wayland + X11 + Windows native move/resize) ---
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             local = event.position().toPoint()
-            if local.y() <= 54:
-                self._drag_offset = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
-                event.accept()
-                return
+            handle = self.windowHandle()
             if local.x() >= self.width() - 24 and local.y() >= self.height() - 24:
+                if handle is not None and hasattr(handle, "startSystemResize"):
+                    edges = Qt.Edge.RightEdge | Qt.Edge.BottomEdge
+                    if handle.startSystemResize(edges):
+                        event.accept()
+                        return
                 self._resize_start_pos = event.globalPosition().toPoint()
                 self._resize_start_size = self.size()
+                event.accept()
+                return
+            if local.y() <= 54:
+                if handle is not None and hasattr(handle, "startSystemMove"):
+                    if handle.startSystemMove():
+                        event.accept()
+                        return
+                self._drag_offset = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
                 event.accept()
                 return
         super().mousePressEvent(event)
@@ -1323,13 +1428,13 @@ class PromptHelperWindow(QWidget):
 
     def _toggle_persian_output(self, checked: bool) -> None:
         self.config.data.enable_persian_output = bool(checked)
-        self.config.save()
+        self._safe_save_config()
         self.sync_output_visibility()
         self._update_idle_status()
 
     def _toggle_english_output(self, checked: bool) -> None:
         self.config.data.enable_english_output = bool(checked)
-        self.config.save()
+        self._safe_save_config()
         self.sync_output_visibility()
         self._update_idle_status()
 
@@ -1344,14 +1449,17 @@ class PromptHelperWindow(QWidget):
         self._apply_always_on_top(checked, save=True)
 
     def _apply_always_on_top(self, enabled: bool, *, save: bool = True) -> None:
+        enabled = bool(enabled)
         self.btn_pin.setChecked(enabled)
-        was_visible = self.isVisible()
-        self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, enabled)
-        if was_visible:
-            self.show()
-        self.config.data.always_on_top = bool(enabled)
+        current = bool(self.windowFlags() & Qt.WindowType.WindowStaysOnTopHint)
+        if current != enabled:
+            was_visible = self.isVisible()
+            self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, enabled)
+            if was_visible:
+                self.show()
+        self.config.data.always_on_top = enabled
         if save:
-            self.config.save()
+            self._safe_save_config()
 
     def _on_input_changed(self) -> None:
         # Keep cursor visible while typing long text inside the bounded input box.
@@ -1425,7 +1533,7 @@ class PromptHelperWindow(QWidget):
         first_reveal = not self._outputs_expanded
         self._outputs_expanded = True
         self.outputs_scroll.setVisible(True)
-        self.sync_output_visibility()
+        self.sync_output_visibility(allow_resize=False)
         if first_reveal:
             self._resize_for_active_outputs()
 
@@ -1473,13 +1581,20 @@ class PromptHelperWindow(QWidget):
             self.close()
 
     def prepare_quit(self) -> None:
+        if self._quitting:
+            return
         self._quitting = True
         if self._worker is not None and self._worker.isRunning():
             self._worker.cancel_event.set()
-            self._worker.wait(1500)
+            # Wait up to 5s (cancelable sleeps wake immediately); detach if still blocked on socket
+            # so Qt never aborts with SIGABRT on QThread destruction.
+            if not self._worker.wait(5000):
+                self._worker.setParent(None)
+                self._worker.terminate()
+                self._worker.wait(500)
         self.config.data.window_width = self.width()
         self.config.data.window_height = self.height()
-        self.config.save()
+        self._safe_save_config()
 
     def closeEvent(self, event) -> None:
         self.prepare_quit()
@@ -1499,8 +1614,11 @@ class SingleInstanceServer:
         self._server_name = server_name
         self._on_message = on_message
         self._server = QLocalServer()
-        QLocalServer.removeServer(server_name)
-        self._server.listen(server_name)
+        self._server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
+        if not self._server.listen(server_name):
+            # Only remove a stale socket file after listen() fails.
+            QLocalServer.removeServer(server_name)
+            self._server.listen(server_name)
         self._server.newConnection.connect(self._handle_connection)
 
     def _handle_connection(self) -> None:
