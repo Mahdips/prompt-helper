@@ -4,7 +4,7 @@
 Runs natively on Linux (Wayland/X11) and Windows (10/11) with:
 - Multilingual text input (any language, RTL/LTR, full Unicode)
 - Prompt-only output by default, with individual Settings toggles for Persian & English
-- Responsive QSplitter + scrollable output cards (never pushes Persian off-screen)
+- Responsive compact/expanded glass layout with zero wasted whitespace
 - System tray, global shortcut activation, and multi-provider Settings dialog
 """
 
@@ -18,15 +18,18 @@ from PyQt6.QtCore import (
     QEvent,
     QPoint,
     QPointF,
+    QRectF,
     QSize,
     Qt,
     QThread,
+    QTimer,
     pyqtSignal,
 )
 from PyQt6.QtGui import (
     QColor,
     QCursor,
     QFont,
+    QFontMetrics,
     QGuiApplication,
     QIcon,
     QKeySequence,
@@ -65,7 +68,6 @@ from PyQt6.QtWidgets import (
     QSizePolicy,
     QSlider,
     QSpinBox,
-    QSplitter,
     QSystemTrayIcon,
     QTabWidget,
     QVBoxLayout,
@@ -83,6 +85,8 @@ from promptly_core import (
     DebugTracker,
     MIN_WINDOW_HEIGHT,
     MIN_WINDOW_WIDTH,
+    DEFAULT_COMPACT_HEIGHT,
+    DEFAULT_WINDOW_WIDTH,
     PROVIDER_PRESETS,
     ProfileConfig,
     ShortcutManager,
@@ -165,122 +169,223 @@ def build_glass_stylesheet(
     surface_opacity: float = 0.86,
     font_scale: float = 1.0,
 ) -> str:
-    """Structured token-based glass QSS (no fake OS blur hacks)."""
+    """Structured token-based liquid-glass QSS closely matching the Finglish aesthetic."""
     op = max(0.55, min(0.98, float(surface_opacity)))
-    op_card = min(0.98, op * 0.14)
-    op_well = min(0.95, op * 0.52)
-    base_pt = round(10.0 * max(0.85, min(1.35, float(font_scale))), 1)
-    small_pt = round(8.6 * max(0.85, min(1.35, float(font_scale))), 1)
-    persian_pt = round(11.0 * max(0.85, min(1.35, float(font_scale))), 1)
+    op_top = min(0.98, op * 0.96)
+    op_bot = min(0.95, op * 0.88)
+    op_card = min(0.95, op * 0.10)
+    op_well = min(0.92, op * 0.42)
+    base_pt = round(9.8 * max(0.85, min(1.35, float(font_scale))), 1)
+    small_pt = round(8.4 * max(0.85, min(1.35, float(font_scale))), 1)
+    persian_pt = round(10.8 * max(0.85, min(1.35, float(font_scale))), 1)
+    hover_hex = QColor(accent).lighter(115).name() if QColor(accent).isValid() else "#9d6ffa"
 
     return f"""
+    QWidget {{
+        font-family: "Noto Sans Arabic", "Vazirmatn", "Segoe UI", "DejaVu Sans", sans-serif;
+    }}
     QWidget#GlassShell {{
-        background-color: rgba(13, 18, 32, {int(op * 255)});
-        border: 1px solid rgba(255, 255, 255, 0.22);
-        border-radius: 18px;
+        background-color: qlineargradient(
+            x1:0, y1:0, x2:0, y2:1,
+            stop:0 rgba(18, 24, 42, {int(op_top * 255)}),
+            stop:1 rgba(10, 14, 25, {int(op_bot * 255)})
+        );
+        border: 1px solid rgba(255, 255, 255, 0.25);
+        border-radius: 20px;
     }}
     QFrame#HeaderBar {{
-        background-color: rgba(255, 255, 255, 0.05);
-        border-bottom: 1px solid rgba(255, 255, 255, 0.12);
-        border-top-left-radius: 17px;
-        border-top-right-radius: 17px;
+        background-color: qlineargradient(
+            x1:0, y1:0, x2:0, y2:1,
+            stop:0 rgba(255, 255, 255, 0.11),
+            stop:1 rgba(255, 255, 255, 0.03)
+        );
+        border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+        border-top-left-radius: 19px;
+        border-top-right-radius: 19px;
+    }}
+    QFrame#AccentStrip {{
+        background-color: qlineargradient(
+            x1:0, y1:0, x2:1, y2:0,
+            stop:0 {accent},
+            stop:0.5 #3b82f6,
+            stop:1 #22d3ee
+        );
+        border: none;
+        border-radius: 1px;
     }}
     QLabel#BrandDot {{
-        background-color: {accent};
-        border: 1px solid rgba(255, 255, 255, 0.45);
+        background-color: qlineargradient(
+            x1:0, y1:0, x2:1, y2:1,
+            stop:0 #a78bfa,
+            stop:1 #22d3ee
+        );
+        border: 1px solid rgba(255, 255, 255, 0.50);
         border-radius: 5px;
     }}
     QLabel#BrandTitle {{
         color: #e0f2fe;
-        font-size: {base_pt + 2.5}pt;
+        font-size: {base_pt + 1.6}pt;
         font-weight: 700;
         background: transparent;
     }}
-    QLabel#ProfileBadge {{
-        color: #94a3b8;
+    QPushButton#ProfileBtn {{
+        color: #cbd5e1;
         font-size: {small_pt}pt;
-        background: rgba(255, 255, 255, 0.06);
-        border: 1px solid rgba(255, 255, 255, 0.10);
+        background-color: rgba(255, 255, 255, 0.09);
+        border: 1px solid rgba(255, 255, 255, 0.16);
         border-radius: 8px;
-        padding: 2px 7px;
+        padding: 0px 8px;
+        font-weight: 500;
+    }}
+    QPushButton#ProfileBtn:hover {{
+        background-color: rgba(255, 255, 255, 0.16);
+        border-color: rgba(34, 211, 238, 0.50);
+    }}
+    QPushButton#ProfileBtn::menu-indicator {{
+        image: none;
+        width: 0px;
     }}
     QFrame#GlassCard {{
         background-color: rgba(255, 255, 255, {int(op_card * 255)});
-        border: 1px solid rgba(255, 255, 255, 0.14);
-        border-radius: 13px;
+        border: 1px solid rgba(255, 255, 255, 0.15);
+        border-radius: 14px;
+    }}
+    QFrame#GlassCard:hover {{
+        border-color: rgba(255, 255, 255, 0.23);
     }}
     QLabel#SectionLabel {{
         color: #93c5fd;
-        font-size: {small_pt}pt;
+        font-size: {small_pt - 0.3}pt;
         font-weight: 700;
-        letter-spacing: 0.8px;
+        letter-spacing: 0.7px;
         background: transparent;
     }}
     QPlainTextEdit#InputEdit, QPlainTextEdit#OutputEdit {{
-        background-color: rgba(8, 12, 22, {int(op_well * 255)});
+        background-color: rgba(10, 14, 24, {int(op_well * 255)});
         color: #f1f5f9;
-        border: 1px solid rgba(255, 255, 255, 0.10);
-        border-radius: 9px;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 10px;
         padding: 6px 8px;
         font-size: {base_pt}pt;
-        selection-background-color: {accent};
+        selection-background-color: rgba(139, 92, 246, 0.58);
+        selection-color: #ffffff;
     }}
-    QPlainTextEdit#InputEdit:focus, QPlainTextEdit#OutputEdit:focus {{
-        border: 1px solid rgba(139, 92, 246, 0.65);
+    QPlainTextEdit#InputEdit:focus {{
+        border: 1px solid #22d3ee;
     }}
     QPlainTextEdit#PersianOutputEdit {{
+        background-color: rgba(10, 14, 24, {int(op_well * 255)});
+        color: #f1f5f9;
+        border: 1px solid rgba(255, 255, 255, 0.11);
+        border-radius: 10px;
+        padding: 6px 8px;
+        font-family: "Vazirmatn", "Vazir", "Noto Sans Arabic", "Tahoma", "Segoe UI", "DejaVu Sans", sans-serif;
         font-size: {persian_pt}pt;
+        selection-background-color: rgba(139, 92, 246, 0.58);
+        selection-color: #ffffff;
     }}
     QPushButton#PrimaryBtn {{
-        background-color: {accent};
+        background-color: qlineargradient(
+            x1:0, y1:0, x2:1, y2:1,
+            stop:0 #7c3aed,
+            stop:0.5 #2563eb,
+            stop:1 #06b6d4
+        );
         color: #ffffff;
-        border: 1px solid rgba(255, 255, 255, 0.22);
-        border-radius: 9px;
-        padding: 5px 14px;
-        font-weight: 600;
-        font-size: {base_pt}pt;
+        border: 1px solid rgba(255, 255, 255, 0.28);
+        border-radius: 8px;
+        padding: 2px 14px;
+        min-height: 20px;
+        font-weight: 700;
+        font-size: {base_pt - 0.3}pt;
     }}
     QPushButton#PrimaryBtn:hover {{
-        background-color: #7c3aed;
+        background-color: qlineargradient(
+            x1:0, y1:0, x2:1, y2:1,
+            stop:0 #8b5cf6,
+            stop:0.5 #3b82f6,
+            stop:1 #22d3ee
+        );
+        border-color: rgba(255, 255, 255, 0.44);
+    }}
+    QPushButton#PrimaryBtn:pressed {{
+        background-color: qlineargradient(
+            x1:0, y1:0, x2:1, y2:1,
+            stop:0 #6d28d9,
+            stop:0.5 #1d4ed8,
+            stop:1 #0891b2
+        );
     }}
     QPushButton#PrimaryBtn:disabled {{
-        background-color: rgba(139, 92, 246, 0.40);
-        color: rgba(255, 255, 255, 0.65);
+        background-color: rgba(124, 58, 237, 0.30);
+        color: rgba(255, 255, 255, 0.55);
+        border-color: rgba(255, 255, 255, 0.12);
     }}
     QPushButton#GhostBtn {{
-        background-color: rgba(255, 255, 255, 0.07);
+        background-color: rgba(255, 255, 255, 0.08);
         color: #e2e8f0;
-        border: 1px solid rgba(255, 255, 255, 0.14);
-        border-radius: 8px;
-        padding: 4px 10px;
-        font-size: {small_pt + 0.5}pt;
+        border: 1px solid rgba(255, 255, 255, 0.15);
+        border-radius: 7px;
+        padding: 1px 9px;
+        min-height: 18px;
+        font-size: {small_pt + 0.2}pt;
+        font-weight: 500;
     }}
     QPushButton#GhostBtn:hover {{
-        background-color: rgba(255, 255, 255, 0.14);
-        border-color: rgba(255, 255, 255, 0.24);
+        background-color: rgba(255, 255, 255, 0.16);
+        border-color: rgba(255, 255, 255, 0.28);
+    }}
+    QPushButton#GhostBtn:disabled {{
+        background-color: rgba(255, 255, 255, 0.04);
+        color: rgba(226, 232, 240, 0.40);
+        border-color: rgba(255, 255, 255, 0.09);
     }}
     QPushButton#HeaderBtn, QPushButton#CloseBtn {{
-        background-color: rgba(255, 255, 255, 0.07);
+        background-color: rgba(255, 255, 255, 0.08);
         color: #e2e8f0;
-        border: 1px solid rgba(255, 255, 255, 0.12);
-        border-radius: 8px;
-        padding: 3px 8px;
+        border: 1px solid rgba(255, 255, 255, 0.15);
+        border-radius: 7px;
+        padding: 0px 8px;
         font-size: {small_pt}pt;
         font-weight: 600;
     }}
     QPushButton#HeaderBtn:hover {{
         background-color: rgba(255, 255, 255, 0.16);
+        border-color: rgba(34, 211, 238, 0.45);
     }}
     QPushButton#HeaderBtn:checked {{
         background-color: {accent};
-        border-color: rgba(255, 255, 255, 0.35);
+        border-color: {hover_hex};
         color: #ffffff;
+    }}
+    QPushButton#CloseBtn {{
+        padding: 0px 5px;
     }}
     QPushButton#CloseBtn:hover {{
-        background-color: rgba(239, 68, 68, 0.80);
-        border-color: rgba(248, 113, 113, 0.90);
+        background-color: rgba(239, 68, 68, 0.82);
+        border-color: rgba(248, 113, 113, 0.92);
         color: #ffffff;
     }}
+    QFrame#KeyBanner {{
+        background-color: rgba(245, 158, 11, 0.13);
+        border: 1px solid rgba(251, 191, 36, 0.34);
+        border-radius: 9px;
+    }}
+    QLabel#BannerLabel {{
+        color: #fde68a;
+        font-size: {small_pt}pt;
+        background: transparent;
+    }}
+    QFrame#FooterBar {{
+        background: transparent;
+        border-top: 1px solid rgba(255, 255, 255, 0.08);
+    }}
+    QLabel#StatusMuted {{ color: #a5b4cf; font-size: {small_pt}pt; background: transparent; }}
+    QLabel#StatusOk {{ color: #6ee7b7; font-size: {small_pt}pt; background: transparent; }}
+    QLabel#StatusWarn {{ color: #fcd34d; font-size: {small_pt}pt; background: transparent; }}
+    QLabel#StatusError {{ color: #fca5a5; font-size: {small_pt}pt; background: transparent; }}
+    QLabel#FooterHint {{ color: #94a3b8; font-size: {small_pt - 0.5}pt; background: transparent; }}
+    QLabel#ResizeGrip {{ color: #64748b; font-size: 9pt; background: transparent; }}
     QScrollArea#OutputsScroll {{
         background: transparent;
         border: none;
@@ -288,22 +393,8 @@ def build_glass_stylesheet(
     QScrollArea#OutputsScroll > QWidget > QWidget {{
         background: transparent;
     }}
-    QSplitter::handle {{
-        background-color: rgba(255, 255, 255, 0.08);
-        border-radius: 2px;
-        margin: 2px 24px;
-    }}
-    QSplitter::handle:hover {{
-        background-color: {accent};
-    }}
-    QLabel#StatusMuted {{ color: #94a3b8; font-size: {small_pt}pt; background: transparent; }}
-    QLabel#StatusOk {{ color: #6ee7b7; font-size: {small_pt}pt; background: transparent; }}
-    QLabel#StatusWarn {{ color: #fcd34d; font-size: {small_pt}pt; background: transparent; }}
-    QLabel#StatusError {{ color: #fca5a5; font-size: {small_pt}pt; background: transparent; }}
-    QLabel#FooterHint {{ color: #7c8da8; font-size: {small_pt - 0.4}pt; background: transparent; }}
-    QLabel#ResizeGrip {{ color: #64748b; font-size: 9pt; background: transparent; }}
     QDialog#SettingsDialog {{
-        background-color: rgb(15, 20, 35);
+        background-color: #121624;
         color: #f1f5f9;
     }}
     QDialog#SettingsDialog QLabel, QDialog#SettingsDialog QCheckBox, QDialog#SettingsDialog QGroupBox {{
@@ -368,6 +459,9 @@ def build_glass_stylesheet(
         border: 1px solid rgba(255, 255, 255, 0.18);
         border-radius: 8px;
         padding: 4px;
+    }}
+    QMenu::item {{
+        padding: 5px 14px 5px 8px;
     }}
     QMenu::item:selected {{
         background-color: {accent};
@@ -1030,10 +1124,12 @@ class OutputCard(QFrame):
         self.text_edit = QPlainTextEdit()
         self.text_edit.setObjectName("PersianOutputEdit" if rtl else "OutputEdit")
         self.text_edit.setReadOnly(True)
-        self.text_edit.setMinimumHeight(min_editor_height)
-        self.text_edit.setMaximumHeight(max_editor_height)
+        self.text_edit.setFrameShape(QFrame.Shape.NoFrame)
+        self.text_edit.setMinimumHeight(54)
+        self.text_edit.setMaximumHeight(16777215)
+        self.text_edit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.text_edit.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
-        self.text_edit.setFont(multilingual_font(10.5 if rtl else 10.0))
+        self.text_edit.setFont(multilingual_font(10.5 if rtl else 9.8))
 
         if rtl:
             doc_opt = QTextOption()
@@ -1042,10 +1138,11 @@ class OutputCard(QFrame):
             self.text_edit.document().setDefaultTextOption(doc_opt)
             self.text_edit.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
 
-        lay.addWidget(self.text_edit)
+        lay.addWidget(self.text_edit, 1)
 
     def set_text(self, text: str) -> None:
         self.text_edit.setPlainText(text or "")
+        self.btn_copy.setEnabled(bool((text or "").strip()))
         if self._rtl:
             # Explicit RTL block format guarantees Persian hugs the right edge on all platforms.
             cursor = self.text_edit.textCursor()
@@ -1060,17 +1157,21 @@ class OutputCard(QFrame):
 
     def clear_text(self) -> None:
         self.text_edit.clear()
+        self.btn_copy.setEnabled(False)
 
     def _on_copy(self) -> None:
-        content = self.get_text().strip()
+        # Match Finglish UX: copy selected substring if user selected text, otherwise copy full output.
+        if self.text_edit.textCursor().hasSelection():
+            content = self.text_edit.textCursor().selectedText().replace("\u2029", "\n").strip()
+        else:
+            content = self.get_text().strip()
         if not content:
             return
         QGuiApplication.clipboard().setText(content)
-        self.btn_copy.setText("Copied")
+        self.btn_copy.setText("Copied!")
+        self.btn_copy.setEnabled(False)
         self.copied.emit(self.key)
-        from PyQt6.QtCore import QTimer
-
-        QTimer.singleShot(1400, lambda: self.btn_copy.setText("Copy"))
+        QTimer.singleShot(1400, lambda: (self.btn_copy.setText("Copy"), self.btn_copy.setEnabled(bool(self.get_text().strip()))))
 
 
 class QTextBlockFormatHelper:
@@ -1107,6 +1208,9 @@ class PromptHelperWindow(QWidget):
         self._resize_start_pos: QPoint | None = None
         self._resize_start_size: QSize | None = None
         self._outputs_expanded = False
+        self._last_expanded_count = 0
+        self._active_profile_name = ""
+        self.key_banner: QFrame | None = None
         self._quitting = False
 
         self.setWindowTitle(APP_NAME)
@@ -1116,9 +1220,8 @@ class PromptHelperWindow(QWidget):
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setMinimumSize(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
-        self.resize(config.data.window_width, config.data.window_height)
+        self.resize(DEFAULT_WINDOW_WIDTH, DEFAULT_COMPACT_HEIGHT)
         self._apply_theme()
-
         # Outer transparent layout holding rounded GlassShell
         outer = QVBoxLayout(self)
         outer.setContentsMargins(6, 6, 6, 6)
@@ -1132,16 +1235,22 @@ class PromptHelperWindow(QWidget):
         shell_lay.setSpacing(0)
 
         # 1. Draggable Header (zero obstructing center controls)
-        shell_lay.addWidget(self._build_header())
+        self.header_widget = self._build_header()
+        shell_lay.addWidget(self.header_widget)
 
-        # 2. Body with Input Card + Responsive Splitter Output Area
+        # 2. Body with optional API-key banner + Input Card + Responsive Output Area
         body = QWidget()
         body.setStyleSheet("background: transparent;")
         body_lay = QVBoxLayout(body)
-        body_lay.setContentsMargins(12, 10, 12, 6)
-        body_lay.setSpacing(8)
+        self._body_lay = body_lay
+        body_lay.setContentsMargins(12, 8, 12, 6)
+        body_lay.setSpacing(7)
 
-        body_lay.addWidget(self._build_input_card())
+        self.key_banner = self._build_key_banner()
+        body_lay.addWidget(self.key_banner)
+
+        self.input_card = self._build_input_card()
+        body_lay.addWidget(self.input_card)
 
         # Responsive outputs area inside QScrollArea (prevents overflow/clipping!)
         self.outputs_scroll = QScrollArea()
@@ -1157,18 +1266,18 @@ class PromptHelperWindow(QWidget):
         self.outputs_lay.setSpacing(7)
 
         # Order: AI PROMPT first (always primary default), then optional PERSIAN & ENGLISH
-        self.card_prompt = OutputCard("prompt", "AI PROMPT", rtl=False, min_editor_height=92, max_editor_height=180)
-        self.card_persian = OutputCard("persian", "PERSIAN", rtl=True, min_editor_height=82, max_editor_height=155)
-        self.card_english = OutputCard("english", "ENGLISH", rtl=False, min_editor_height=82, max_editor_height=155)
+        self.card_prompt = OutputCard("prompt", "AI PROMPT", rtl=False)
+        self.card_persian = OutputCard("persian", "PERSIAN", rtl=True)
+        self.card_english = OutputCard("english", "ENGLISH", rtl=False)
 
         self.card_prompt.copied.connect(lambda _k: self._set_status("Copied AI Prompt.", "ok"))
         self.card_persian.copied.connect(lambda _k: self._set_status("Copied Persian text.", "ok"))
         self.card_english.copied.connect(lambda _k: self._set_status("Copied English text.", "ok"))
 
-        self.outputs_lay.addWidget(self.card_prompt)
-        self.outputs_lay.addWidget(self.card_persian)
-        self.outputs_lay.addWidget(self.card_english)
-        self.outputs_lay.addStretch(1)
+        # Weighted stretch with NO trailing blank spacer so cards always fill the available height cleanly.
+        self.outputs_lay.addWidget(self.card_prompt, 3)
+        self.outputs_lay.addWidget(self.card_persian, 2)
+        self.outputs_lay.addWidget(self.card_english, 2)
 
         self.outputs_scroll.setWidget(self.outputs_container)
         self.outputs_scroll.setVisible(False)
@@ -1176,111 +1285,167 @@ class PromptHelperWindow(QWidget):
 
         shell_lay.addWidget(body, 1)
 
-        # 3. Footer + Bottom-Right Resize Grip
+        # 3. Compact Footer + Bottom-Right Resize Grip
         shell_lay.addWidget(self._build_footer())
-
         # Shortcuts inside window
         QShortcut(QKeySequence("Ctrl+Return"), self, activated=self.trigger_convert)
         QShortcut(QKeySequence("Ctrl+Enter"), self, activated=self.trigger_convert)
         QShortcut(QKeySequence("Escape"), self, activated=self.hide_to_tray_or_close)
 
-        self.sync_output_visibility()
+        self.sync_output_visibility(allow_resize=False)
         self._refresh_profile_badge()
+        self._refresh_banner()
         self._apply_always_on_top(config.data.always_on_top, save=False)
+        self._on_input_changed()
+        self._fit_initial_compact_geometry()
 
     # --- UI Builders ---
 
     def _build_header(self) -> QFrame:
         hdr = QFrame()
         hdr.setObjectName("HeaderBar")
-        hdr.setFixedHeight(44)
+        hdr.setFixedHeight(40)
         lay = QHBoxLayout(hdr)
-        lay.setContentsMargins(14, 6, 10, 6)
-        lay.setSpacing(7)
+        lay.setContentsMargins(12, 4, 8, 4)
+        lay.setSpacing(5)
 
         dot = QLabel()
         dot.setObjectName("BrandDot")
         dot.setFixedSize(10, 10)
         lay.addWidget(dot)
 
-        title = QLabel(APP_NAME)
-        title.setObjectName("BrandTitle")
-        lay.addWidget(title)
+        self.title_label = QLabel("Prompt")
+        self.title_label.setObjectName("BrandTitle")
+        self.title_label.setToolTip(APP_NAME)
+        lay.addWidget(self.title_label)
 
-        self.profile_badge = QLabel("")
-        self.profile_badge.setObjectName("ProfileBadge")
-        self.profile_badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        lay.addWidget(self.profile_badge)
+        self.profile_btn = QPushButton("")
+        self.profile_btn.setObjectName("ProfileBtn")
+        self.profile_btn.setFixedHeight(26)
+        self.profile_btn.setToolTip("Switch active API profile")
+        self.profile_btn.clicked.connect(self._show_profiles_menu)
+        lay.addWidget(self.profile_btn, 0, Qt.AlignmentFlag.AlignVCenter)
 
         # Open draggable area across the middle of the header
         lay.addStretch(1)
 
-        self.btn_pin = QPushButton("Pin")
+        self.btn_pin = QPushButton("○ Pin")
         self.btn_pin.setObjectName("HeaderBtn")
+        self.btn_pin.setFixedHeight(26)
         self.btn_pin.setCheckable(True)
         self.btn_pin.setChecked(self.config.data.always_on_top)
         self.btn_pin.setToolTip("Toggle Always on Top")
         self.btn_pin.clicked.connect(self._on_pin_toggled)
-        lay.addWidget(self.btn_pin)
+        lay.addWidget(self.btn_pin, 0, Qt.AlignmentFlag.AlignVCenter)
 
-        self.btn_outputs_quick = QPushButton("Outputs")
+        self.btn_outputs_quick = QPushButton("Outputs (1)")
         self.btn_outputs_quick.setObjectName("HeaderBtn")
+        self.btn_outputs_quick.setFixedHeight(26)
         self.btn_outputs_quick.setToolTip("Quickly toggle Persian & English outputs")
         self.btn_outputs_quick.clicked.connect(self._show_outputs_menu)
-        lay.addWidget(self.btn_outputs_quick)
+        lay.addWidget(self.btn_outputs_quick, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self.btn_settings = QPushButton("Settings")
         self.btn_settings.setObjectName("HeaderBtn")
+        self.btn_settings.setFixedHeight(26)
         self.btn_settings.clicked.connect(self.open_settings)
-        lay.addWidget(self.btn_settings)
+        lay.addWidget(self.btn_settings, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self.btn_close = QPushButton("✕")
         self.btn_close.setObjectName("CloseBtn")
-        self.btn_close.setFixedSize(28, 26)
+        self.btn_close.setFixedSize(24, 26)
         self.btn_close.setToolTip("Hide / Close (Esc)")
         self.btn_close.clicked.connect(self.hide_to_tray_or_close)
-        lay.addWidget(self.btn_close)
+        lay.addWidget(self.btn_close, 0, Qt.AlignmentFlag.AlignVCenter)
 
-        return hdr
+        # Wrapper adds header + Finglish signature violet-to-cyan hairline flush beneath it
+        wrapper = QFrame()
+        wrapper.setObjectName("HeaderWrapper")
+        wrapper.setStyleSheet("QFrame#HeaderWrapper { background: transparent; border: none; }")
+        wrapper.setFixedHeight(40)
+        wlay = QVBoxLayout(wrapper)
+        wlay.setContentsMargins(0, 0, 0, 0)
+        wlay.setSpacing(0)
+        wlay.addWidget(hdr)
+
+        strip_row = QHBoxLayout()
+        strip_row.setContentsMargins(14, 0, 14, 0)
+        strip_row.setSpacing(0)
+        self.accent_strip = QFrame()
+        self.accent_strip.setObjectName("AccentStrip")
+        self.accent_strip.setFixedHeight(2)
+        strip_row.addWidget(self.accent_strip)
+        wlay.addLayout(strip_row)
+        return wrapper
+
+    def _build_key_banner(self) -> QFrame:
+        banner = QFrame()
+        banner.setObjectName("KeyBanner")
+        banner.setMaximumHeight(34)
+        blay = QHBoxLayout(banner)
+        blay.setContentsMargins(10, 3, 6, 3)
+        blay.setSpacing(8)
+
+        lbl = QLabel("No API key set for this remote profile.")
+        lbl.setObjectName("BannerLabel")
+        blay.addWidget(lbl, 1)
+
+        btn = QPushButton("Set key")
+        btn.setObjectName("GhostBtn")
+        btn.setFixedHeight(22)
+        btn.clicked.connect(self.open_settings)
+        blay.addWidget(btn)
+        banner.setVisible(False)
+        return banner
 
     def _build_input_card(self) -> QFrame:
         card = QFrame()
         card.setObjectName("GlassCard")
         lay = QVBoxLayout(card)
-        lay.setContentsMargins(10, 8, 10, 8)
-        lay.setSpacing(6)
+        lay.setContentsMargins(10, 6, 10, 6)
+        lay.setSpacing(4)
 
-        lbl = QLabel("MULTILINGUAL INPUT  •  ANY LANGUAGE")
+        hdr = QHBoxLayout()
+        hdr.setContentsMargins(2, 0, 2, 0)
+        hdr.setSpacing(6)
+
+        lbl = QLabel("INPUT  •  ANY LANGUAGE")
         lbl.setObjectName("SectionLabel")
-        lay.addWidget(lbl)
+        hdr.addWidget(lbl, 1)
+
+        # Finglish places Clear right in the input card header bar
+        self.btn_clear = QPushButton("Clear")
+        self.btn_clear.setObjectName("GhostBtn")
+        self.btn_clear.setFixedHeight(22)
+        self.btn_clear.clicked.connect(self._on_clear)
+        hdr.addWidget(self.btn_clear)
+        lay.addLayout(hdr)
 
         self.input_edit = QPlainTextEdit()
         self.input_edit.setObjectName("InputEdit")
-        self.input_edit.setPlaceholderText(
-            "Type or paste text in any language (English, Persian, Finglish, Arabic, Spanish, ...) — Ctrl+Enter"
-        )
-        self.input_edit.setFont(multilingual_font(10.0))
-        self.input_edit.setFixedHeight(86)  # Bounded height: long text scrolls inside without pushing outputs!
+        self.input_edit.setFrameShape(QFrame.Shape.NoFrame)
+        self.input_edit.setPlaceholderText("Type or paste any text in any language…")
+        self.input_edit.setFont(multilingual_font(9.8))
+        self.input_edit.setMinimumHeight(54)
+        self.input_edit.setMaximumHeight(130)
         self.input_edit.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
         self.input_edit.textChanged.connect(self._on_input_changed)
-        lay.addWidget(self.input_edit)
+        lay.addWidget(self.input_edit, 1)
 
         row = QHBoxLayout()
+        row.setContentsMargins(2, 0, 2, 0)
         row.setSpacing(8)
 
-        self.status_label = QLabel("Ready  •  Prompt-only mode")
+        self.status_label = QLabel("Ready  •  Prompt-only")
         self.status_label.setObjectName("StatusMuted")
-        self.status_label.setMaximumHeight(34)  # Never blows up window height!
+        self.status_label.setFixedHeight(22)
         self.status_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         row.addWidget(self.status_label, 1)
 
-        self.btn_clear = QPushButton("Clear")
-        self.btn_clear.setObjectName("GhostBtn")
-        self.btn_clear.clicked.connect(self._on_clear)
-        row.addWidget(self.btn_clear)
-
         self.btn_convert = QPushButton("Convert")
         self.btn_convert.setObjectName("PrimaryBtn")
+        self.btn_convert.setFixedHeight(24)
+        self.btn_convert.setEnabled(False)
         self.btn_convert.clicked.connect(self.trigger_convert)
         row.addWidget(self.btn_convert)
 
@@ -1288,24 +1453,29 @@ class PromptHelperWindow(QWidget):
         return card
 
     def _build_footer(self) -> QWidget:
-        footer = QWidget()
-        footer.setStyleSheet("background: transparent;")
+        footer = QFrame()
+        footer.setObjectName("FooterBar")
+        footer.setFixedHeight(22)
         lay = QHBoxLayout(footer)
-        lay.setContentsMargins(14, 2, 10, 6)
+        lay.setContentsMargins(14, 0, 8, 2)
         lay.setSpacing(6)
 
-        hint = QLabel("Drag header to move  •  Ctrl+Enter converts  •  Esc hides")
-        hint.setObjectName("FooterHint")
-        lay.addWidget(hint, 1)
+        self.footer_hint = QLabel("Drag header • Ctrl+Enter converts • Esc hides")
+        self.footer_hint.setObjectName("FooterHint")
+        self.footer_hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.footer_hint.setFixedHeight(18)
+        lay.addWidget(self.footer_hint, 1)
 
         grip = QLabel("◢")
         grip.setObjectName("ResizeGrip")
         grip.setCursor(QCursor(Qt.CursorShape.SizeFDiagCursor))
+        grip.setFixedHeight(18)
         lay.addWidget(grip)
         self._resize_grip = grip
+        self.footer_widget = footer
         return footer
 
-    # --- Theme & State Sync ---
+    # --- Theme, Responsive Layout & State Sync ---
 
     def _apply_theme(self) -> None:
         qss = build_glass_stylesheet(
@@ -1315,11 +1485,139 @@ class PromptHelperWindow(QWidget):
         self.setStyleSheet(qss)
 
     def _refresh_profile_badge(self) -> None:
+        self._active_profile_name = self.config.active_profile.name or "Default"
+        self._update_responsive_layout()
+
+    def _refresh_banner(self) -> None:
+        from promptly_core import is_local_url
+
         prof = self.config.active_profile
-        label = f"{prof.name} · {prof.model}" if prof.model else prof.name
-        if len(label) > 28:
-            label = label[:25] + "..."
-        self.profile_badge.setText(label)
+        needs_key = bool(prof.base_url.strip()) and not prof.api_key.strip() and not is_local_url(prof.base_url)
+        was_visible = self.key_banner.isVisible()
+        self.key_banner.setVisible(needs_key)
+        if was_visible != needs_key and not self._outputs_expanded:
+            self.resize(self.width(), max(DEFAULT_COMPACT_HEIGHT, self._compact_height()))
+
+    def _show_profiles_menu(self) -> None:
+        menu = QMenu(self)
+        active = self.config.active_profile
+        for prof in self.config.data.profiles:
+            label = f"{prof.name} ({prof.model})" if prof.model else prof.name
+            act = menu.addAction(label)
+            act.setCheckable(True)
+            act.setChecked(prof.id == active.id)
+            act.triggered.connect(lambda _checked=False, pid=prof.id: self._switch_profile(pid))
+        menu.addSeparator()
+        act_manage = menu.addAction("Manage Profiles…")
+        act_manage.triggered.connect(self.open_settings)
+        menu.exec(self.profile_btn.mapToGlobal(QPoint(0, self.profile_btn.height())))
+
+    def _switch_profile(self, profile_id: str) -> None:
+        self.config.data.active_profile_id = profile_id
+        self._safe_save_config()
+        self._refresh_profile_badge()
+        self._refresh_banner()
+        prof = self.config.active_profile
+        self._set_status(f"Profile: {prof.name}", "muted")
+
+    def _fit_initial_compact_geometry(self) -> None:
+        """Start sleek and compact like Finglish (never opens with an empty gap)."""
+        screen = QGuiApplication.screenAt(self.frameGeometry().center()) or QGuiApplication.primaryScreen()
+        target_w = DEFAULT_WINDOW_WIDTH
+        target_h = max(DEFAULT_COMPACT_HEIGHT, self._compact_height())
+        if screen is not None:
+            avail = screen.availableGeometry()
+            target_w = min(target_w, max(MIN_WINDOW_WIDTH, avail.width() - 24))
+            target_h = min(target_h, max(MIN_WINDOW_HEIGHT, avail.bottom() - self.y() - 12))
+        self.resize(max(MIN_WINDOW_WIDTH, target_w), max(MIN_WINDOW_HEIGHT, target_h))
+        self._update_responsive_layout()
+
+    def _update_responsive_layout(self) -> None:
+        """Adapt header badges, footer hint, input height, and output cards with zero dead space."""
+        w = max(self.width(), MIN_WINDOW_WIDTH)
+        h = max(self.height(), MIN_WINDOW_HEIGHT)
+        compact_header = w < 410
+        ultra_narrow = w < 365
+
+        # 1. Header profile switcher: elide smoothly and hide only when ultra-narrow
+        raw_name = getattr(self, "_active_profile_name", self.config.active_profile.name or "Default")
+        if ultra_narrow:
+            self.profile_btn.setVisible(False)
+        else:
+            self.profile_btn.setVisible(True)
+            max_badge_px = 98 if compact_header else 148
+            fm = QFontMetrics(self.profile_btn.font())
+            elided = fm.elidedText(raw_name, Qt.TextElideMode.ElideRight, max_badge_px)
+            self.profile_btn.setText(f"{elided} ▾")
+
+        # 2. Header outputs button: concise on narrow widths, full label when roomy
+        count = len(self.config.data.enabled_outputs)
+        if ultra_narrow:
+            self.btn_outputs_quick.setText(f"☰ {count}")
+        elif compact_header:
+            self.btn_outputs_quick.setText(f"Out ({count})")
+        else:
+            self.btn_outputs_quick.setText(f"Outputs ({count})")
+        self.btn_outputs_quick.setToolTip(f"Active outputs ({count}): Prompt" + (
+            " + Persian" if self.config.data.enable_persian_output else ""
+        ) + (" + English" if self.config.data.enable_english_output else ""))
+
+        # 3. Footer hint: elide cleanly so it never clips on narrow screens
+        full_hint = "Drag header • Ctrl+Enter converts • Esc hides"
+        avail_hint_px = max(120, w - 52)
+        fm_hint = QFontMetrics(self.footer_hint.font())
+        self.footer_hint.setText(fm_hint.elidedText(full_hint, Qt.TextElideMode.ElideRight, avail_hint_px))
+
+        # 4. Body vertical distribution: ZERO wasted space in both collapsed & expanded states.
+        #    All chrome heights are measured from the real widgets, never hardcoded.
+        header_h = self.header_widget.sizeHint().height()
+        footer_h = self.footer_widget.sizeHint().height()
+        margins_h = 12 + 8 + 6  # outer shell margin + body top/bottom margins
+        banner_h = self._banner_h()
+        avail_body_h = max(130, h - header_h - footer_h - margins_h - banner_h)
+
+        if not self._outputs_expanded:
+            self._body_lay.setStretchFactor(self.input_card, 1)
+            self.input_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+            self.input_card.setMaximumHeight(16777215)
+            doc_h = int(self.input_edit.document().size().height())
+            # Grow smoothly with multi-line drafts while staying tightly bounded with zero gap
+            desired_edit_h = max(66, min(doc_h + 22, 130))
+            self.input_edit.setMinimumHeight(max(54, min(desired_edit_h, 130)))
+            self.input_edit.setMaximumHeight(max(desired_edit_h, 130))
+        else:
+            self._body_lay.setStretchFactor(self.input_card, 0)
+            self.input_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            count = len(self.config.data.enabled_outputs)
+            # Give Input Card a crisp proportional share (34%-45%) and give ALL remaining height to Outputs
+            in_ratio = 0.45 if count == 1 else (0.39 if count == 2 else 0.34)
+            max_input_card_h = max(132, min(220, int(avail_body_h * in_ratio)))
+            self.input_card.setMaximumHeight(max_input_card_h)
+            edit_h = max(56, min(116, max_input_card_h - 58))
+            self.input_edit.setMinimumHeight(min(56, edit_h))
+            self.input_edit.setMaximumHeight(edit_h)
+
+    def _banner_h(self) -> int:
+        if self.key_banner is not None and self.key_banner.isVisible():
+            return self.key_banner.sizeHint().height() + 7
+        return 0
+
+    def _compact_height(self) -> int:
+        """Exact window height that hugs the collapsed content (banner included when shown)."""
+        header_h = self.header_widget.height() or 40
+        footer_h = self.footer_widget.height() or 22
+        margins_h = 12 + 8 + 6  # outer shell margin + body top/bottom margins
+        if self.input_edit.toPlainText().strip():
+            doc_h = int(self.input_edit.document().size().height())
+            edit_h = max(66, min(130, doc_h + 22))
+        else:
+            edit_h = 66
+        card_h = 14 + 22 + 4 + edit_h + 4 + 24 + 4  # card margins + header row + input + status row
+        return max(MIN_WINDOW_HEIGHT, header_h + footer_h + margins_h + self._banner_h() + card_h)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._update_responsive_layout()
 
     def _safe_save_config(self) -> None:
         try:
@@ -1341,25 +1639,23 @@ class PromptHelperWindow(QWidget):
         if not show_english:
             self.card_english.clear_text()
 
-        active_list = ["Prompt"]
-        if show_persian:
-            active_list.append("Persian")
-        if show_english:
-            active_list.append("English")
-        self.btn_outputs_quick.setText(f"Outputs ({len(active_list)})")
-
         if allow_resize and self._outputs_expanded:
             self._resize_for_active_outputs()
+        self._update_responsive_layout()
 
     def _resize_for_active_outputs(self) -> None:
         count = len(self.config.data.enabled_outputs)
-        target_h = 520 if count == 1 else (620 if count == 2 else 680)
+        target_h = 470 if count == 1 else (560 if count == 2 else 640)
+        target_w = max(self.width(), DEFAULT_WINDOW_WIDTH if count == 1 else min(480, DEFAULT_WINDOW_WIDTH + 40))
         screen = QGuiApplication.screenAt(self.frameGeometry().center()) or QGuiApplication.primaryScreen()
         if screen is not None:
             avail = screen.availableGeometry()
             max_h = max(MIN_WINDOW_HEIGHT, avail.bottom() - self.y() - 14)
+            max_w = max(MIN_WINDOW_WIDTH, avail.right() - self.x() - 14)
             target_h = min(target_h, max_h)
-        self.resize(max(self.width(), MIN_WINDOW_WIDTH), max(MIN_WINDOW_HEIGHT, target_h))
+            target_w = min(target_w, max_w)
+        self.resize(max(MIN_WINDOW_WIDTH, target_w), max(MIN_WINDOW_HEIGHT, target_h))
+        self._update_responsive_layout()
 
     # --- Frameless Drag & Resize (Wayland + X11 + Windows native move/resize) ---
 
@@ -1451,6 +1747,7 @@ class PromptHelperWindow(QWidget):
     def _apply_always_on_top(self, enabled: bool, *, save: bool = True) -> None:
         enabled = bool(enabled)
         self.btn_pin.setChecked(enabled)
+        self.btn_pin.setText("● Pin" if enabled else "○ Pin")
         current = bool(self.windowFlags() & Qt.WindowType.WindowStaysOnTopHint)
         if current != enabled:
             was_visible = self.isVisible()
@@ -1462,12 +1759,15 @@ class PromptHelperWindow(QWidget):
             self._safe_save_config()
 
     def _on_input_changed(self) -> None:
-        # Keep cursor visible while typing long text inside the bounded input box.
-        cursor = self.input_edit.textCursor()
+        has_text = bool(self.input_edit.toPlainText().strip())
+        if self._worker is None or not self._worker.isRunning():
+            self.btn_convert.setEnabled(has_text)
         self.input_edit.ensureCursorVisible()
-        if not self.input_edit.toPlainText().strip() and self._outputs_expanded:
-            pass
-        _ = cursor
+        if not self._outputs_expanded:
+            target_h = max(DEFAULT_COMPACT_HEIGHT, self._compact_height())
+            if abs(self.height() - target_h) > 4:
+                self.resize(self.width(), target_h)
+        self._update_responsive_layout()
 
     def _on_clear(self) -> None:
         self.input_edit.clear()
@@ -1475,17 +1775,22 @@ class PromptHelperWindow(QWidget):
         self.card_persian.clear_text()
         self.card_english.clear_text()
         self._outputs_expanded = False
+        self._last_expanded_count = 0
         self.outputs_scroll.setVisible(False)
-        self.resize(self.width(), 335)
+        self.input_card.setMaximumHeight(16777215)
+        self.input_edit.setMinimumHeight(54)
+        self.input_edit.setMaximumHeight(130)
+        self.resize(self.width(), max(DEFAULT_COMPACT_HEIGHT, self._compact_height()))
+        self._update_responsive_layout()
         self._update_idle_status()
 
     def _set_status(self, text: str, kind: str = "muted") -> None:
         # Keep status compact & single-line elided so long errors never stretch the window.
         metrics = self.status_label.fontMetrics()
-        max_px = max(140, self.status_label.width() or 250)
+        max_px = max(140, self.status_label.width() or 220)
         elided = metrics.elidedText(text, Qt.TextElideMode.ElideRight, max_px)
         self.status_label.setText(elided)
-        self.status_label.setToolTip(text if len(text) > 40 or elided != text else "")
+        self.status_label.setToolTip(text if len(text) > 36 or elided != text else "")
         name_map = {
             "muted": "StatusMuted",
             "ok": "StatusOk",
@@ -1530,12 +1835,16 @@ class PromptHelperWindow(QWidget):
         self.card_persian.set_text(res.persian if "persian" in res.requested_outputs else "")
         self.card_english.set_text(res.english if "english" in res.requested_outputs else "")
 
-        first_reveal = not self._outputs_expanded
+        active_count = len(self.config.data.enabled_outputs)
+        needs_resize = (not self._outputs_expanded) or (self._last_expanded_count != active_count)
         self._outputs_expanded = True
+        self._last_expanded_count = active_count
         self.outputs_scroll.setVisible(True)
         self.sync_output_visibility(allow_resize=False)
-        if first_reveal:
+        if needs_resize:
             self._resize_for_active_outputs()
+        else:
+            self._update_responsive_layout()
 
         # Always scroll to top so the first output card is immediately visible.
         self.outputs_scroll.verticalScrollBar().setValue(0)
@@ -1553,6 +1862,7 @@ class PromptHelperWindow(QWidget):
 
     def _on_worker_finished(self) -> None:
         self.btn_convert.setText("Convert")
+        self.btn_convert.setEnabled(bool(self.input_edit.toPlainText().strip()))
         if self._worker is not None:
             self._worker.deleteLater()
             self._worker = None
@@ -1568,6 +1878,7 @@ class PromptHelperWindow(QWidget):
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self._apply_theme()
             self._apply_always_on_top(self.config.data.always_on_top, save=False)
+            self._refresh_banner()
             self.sync_output_visibility()
             self._refresh_profile_badge()
             self._update_idle_status()

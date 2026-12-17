@@ -46,11 +46,11 @@ DEFAULT_MODEL = "gpt-4o-mini"
 DEFAULT_CONNECT_TIMEOUT = 10
 DEFAULT_READ_TIMEOUT = 90
 
-MIN_WINDOW_WIDTH = 440
-MIN_WINDOW_HEIGHT = 320
-DEFAULT_WINDOW_WIDTH = 510
-DEFAULT_COMPACT_HEIGHT = 335
-DEFAULT_EXPANDED_HEIGHT = 660
+MIN_WINDOW_WIDTH = 340
+MIN_WINDOW_HEIGHT = 200
+DEFAULT_WINDOW_WIDTH = 420
+DEFAULT_COMPACT_HEIGHT = 232
+DEFAULT_EXPANDED_HEIGHT = 560
 
 PROVIDER_PRESETS: list[dict[str, str]] = [
     {"name": "OpenAI", "base_url": "https://api.openai.com/v1", "model": "gpt-4o-mini"},
@@ -521,7 +521,7 @@ class AppConfig:
     accent_color: str = "#8b5cf6"
     surface_opacity: float = 0.86
     window_width: int = DEFAULT_WINDOW_WIDTH
-    window_height: int = DEFAULT_EXPANDED_HEIGHT
+    window_height: int = DEFAULT_COMPACT_HEIGHT
 
     @property
     def enabled_outputs(self) -> tuple[str, ...]:

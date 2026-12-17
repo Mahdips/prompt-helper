@@ -222,19 +222,37 @@ class TestPyQt6GUIResponsiveness(unittest.TestCase):
             win.show()
             app.processEvents()
 
-            # Default: Prompt-only mode; Persian & English hidden
+            # Default: compact Prompt-only mode; outputs hidden; zero wasted bottom space
+            self.assertFalse(win.outputs_scroll.isVisible())
             self.assertFalse(win.card_persian.isVisible())
             self.assertFalse(win.card_english.isVisible())
+            self.assertLessEqual(win.height(), win._compact_height() + 4)
+            self.assertLessEqual(win.height(), 280)
             self.assertIn("Outputs (1)", win.btn_outputs_quick.text())
 
-            # Type a very long multilingual message (50 lines)
+            # Narrow width adapts header and footer cleanly without overlap
+            win.resize(350, win._compact_height())
+            app.processEvents()
+            self.assertIn("1", win.btn_outputs_quick.text())
+            self.assertLessEqual(win.footer_hint.sizeHint().width(), 350)
+
+            # Restore comfortable width and type a very long multilingual message (50 lines)
+            win.resize(460, win._compact_height())
             long_text = "\n".join(
                 f"Line {i}: Write a cross-platform desktop tool supporting فارسی، العربية، Español, English and 日本語."
                 for i in range(1, 51)
             )
             win.input_edit.setPlainText(long_text)
             app.processEvents()
-            self.assertEqual(win.input_edit.height(), 86)
+            self.assertGreaterEqual(win.input_edit.height(), 54)
+            self.assertLessEqual(win.input_edit.height(), 135)
+            self.assertTrue(win.btn_convert.isEnabled())
+            # Collapsed: the input card must hug the footer (no dead gap below it)
+            card_bottom_in_win = win.input_card.mapTo(win, win.input_card.rect().bottomLeft()).y()
+            footer_top_in_win = win.footer_widget.mapTo(win, win.footer_widget.rect().topLeft()).y()
+            gap_below_card = footer_top_in_win - card_bottom_in_win
+            self.assertGreaterEqual(gap_below_card, 0)
+            self.assertLessEqual(gap_below_card, 16)
 
             # Simulate conversion success in default prompt-only mode
             res1 = core.ConversionResult(
@@ -245,8 +263,11 @@ class TestPyQt6GUIResponsiveness(unittest.TestCase):
             app.processEvents()
             self.assertTrue(win.outputs_scroll.isVisible())
             self.assertTrue(win.card_prompt.isVisible())
+            self.assertTrue(win.card_prompt.btn_copy.isEnabled())
             self.assertFalse(win.card_persian.isVisible())
             self.assertFalse(win.card_english.isVisible())
+            h_one_output = win.height()
+            self.assertGreater(h_one_output, 300)
 
             # Enable Persian + English individually and simulate huge 3-output result
             cfg.set_outputs(persian=True, english=True)
@@ -262,6 +283,7 @@ class TestPyQt6GUIResponsiveness(unittest.TestCase):
 
             self.assertTrue(win.card_persian.isVisible())
             self.assertTrue(win.card_english.isVisible())
+            self.assertGreater(win.height(), h_one_output)
             # Outer scroll MUST reset to 0 so top card is never scrolled out of reach
             self.assertEqual(win.outputs_scroll.verticalScrollBar().value(), 0)
             # Long status error must NEVER stretch window height
@@ -274,6 +296,19 @@ class TestPyQt6GUIResponsiveness(unittest.TestCase):
             # Persian RTL alignment verified on document default text option
             opt = win.card_persian.text_edit.document().defaultTextOption()
             self.assertEqual(opt.textDirection().name, "RightToLeft")
+
+            # Clear collapses outputs and shrinks cleanly back to compact height
+            win._on_clear()
+            app.processEvents()
+            self.assertFalse(win.outputs_scroll.isVisible())
+            self.assertFalse(win.card_prompt.btn_copy.isEnabled())
+            self.assertFalse(win.btn_convert.isEnabled())
+            self.assertLessEqual(win.height(), win._compact_height() + 4)
+            self.assertLessEqual(win.height(), 280)
+            card_bottom_clear = win.input_card.mapTo(win, win.input_card.rect().bottomLeft()).y()
+            footer_top_clear = win.footer_widget.mapTo(win, win.footer_widget.rect().topLeft()).y()
+            self.assertGreaterEqual(footer_top_clear - card_bottom_clear, 0)
+            self.assertLessEqual(footer_top_clear - card_bottom_clear, 16)
 
             # Settings dialog instantiates with all 3 tabs & individual checkboxes
             dlg = ui.SettingsDialog(
