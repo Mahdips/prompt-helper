@@ -448,6 +448,67 @@ class TestSecurityAndCrossPlatformRegressions(unittest.TestCase):
         self.assertEqual(ctx.exception.message, "Cancelled.")
         self.assertLess(time.monotonic() - t0, 0.5)
 
+    def test_gui_settings_dialog_buttons_and_checkboxes_match_app_theme(self) -> None:
+        from PyQt6.QtWidgets import QApplication, QPushButton
+        import promptly_ui as ui
+
+        app = QApplication.instance() or QApplication([])
+        app.setStyleSheet(ui.build_glass_stylesheet())
+        with tempfile.TemporaryDirectory() as td:
+            cfg = core.Config(config_dir=Path(td))
+            cfg.load()
+            cfg.set_outputs(persian=True, english=False)
+            dlg = ui.SettingsDialog(
+                config=cfg,
+                shortcut_mgr=core.ShortcutManager(),
+                autostart_mgr=core.AutostartManager(),
+                debug_tracker=core.DebugTracker(),
+            )
+            dlg.show()
+            for _ in range(4):
+                app.processEvents()
+
+            # Version check
+            self.assertEqual(core.APP_VERSION, "1.0.0")
+
+            # Cancel and Save buttons have no stock icons/mnemonics and carry themed objectNames
+            self.assertIsInstance(dlg.btn_cancel, QPushButton)
+            self.assertIsInstance(dlg.btn_save, QPushButton)
+            self.assertEqual(dlg.btn_cancel.objectName(), "GhostBtn")
+            self.assertEqual(dlg.btn_save.objectName(), "PrimaryBtn")
+            self.assertEqual(dlg.btn_cancel.text(), "Cancel")
+            self.assertEqual(dlg.btn_save.text(), "Save")
+            self.assertTrue(dlg.btn_cancel.icon().isNull())
+            self.assertTrue(dlg.btn_save.icon().isNull())
+            self.assertEqual(dlg.btn_apply_sc.objectName(), "CompactBtn")
+            self.assertEqual(dlg.btn_fetch_models.objectName(), "CompactBtn")
+            self.assertEqual(dlg.btn_test.objectName(), "CompactBtn")
+
+            # Custom painted dark checkboxes used throughout SettingsDialog
+            self.assertIsInstance(dlg.chk_prompt_always, ui.GlassCheckBox)
+            self.assertTrue(dlg.chk_prompt_always.isChecked())
+            self.assertFalse(dlg.chk_prompt_always.isEnabled())
+            self.assertIsInstance(dlg.chk_persian, ui.GlassCheckBox)
+            self.assertTrue(dlg.chk_persian.isChecked())
+            self.assertIsInstance(dlg.chk_english, ui.GlassCheckBox)
+            self.assertFalse(dlg.chk_english.isChecked())
+            dlg.close()
+
+    def test_gui_rtl_output_card_starts_scrolled_at_top(self) -> None:
+        from PyQt6.QtWidgets import QApplication
+        import promptly_ui as ui
+
+        app = QApplication.instance() or QApplication([])
+        card = ui.OutputCard("persian", "PERSIAN", rtl=True)
+        card.resize(440, 120)
+        card.show()
+        long_persian = "\n".join(f"خط شماره {i} — متن آزمایشی فارسی برای بررسی اسکرول" for i in range(1, 25))
+        card.set_text(long_persian)
+        for _ in range(4):
+            app.processEvents()
+        self.assertEqual(card.text_edit.verticalScrollBar().value(), 0)
+        card.close()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -1,6 +1,6 @@
 ; Inno Setup script for Prompt Helper Windows Installer
 #ifndef MyAppVersion
-  #define MyAppVersion "2.0.0"
+  #define MyAppVersion "1.0.0"
 #endif
 #define MyAppName "Prompt Helper"
 #define MyAppPublisher "Mahdi"

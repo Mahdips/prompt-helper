@@ -1,17 +1,18 @@
 # Changelog
 
-## [2.0.0] — 2026-12-16
+All notable changes to **Prompt Helper** are documented in this file.
+
+## [1.0.0] — 2026-12-17
 
 ### Added
-- **Multilingual Input Support**: Accepts text in any language (English, Persian, Finglish, Arabic, Spanish, French, German, Russian, CJK, or mixed input) with automatic language detection.
-- **Prompt-Only Default Mode**: Clicking **Convert** now generates only the structured **AI Prompt** by default for faster responses and lower token usage.
-- **Configurable Output Settings**: Added individual toggles in **Settings → Outputs** (and quick **Outputs** header menu) to enable/disable **Persian** and **English** outputs independently.
-- **Cross-Platform Desktop Architecture (PyQt6)**: Unified native glass UI running on both Linux (Wayland/X11) and Windows (10/11) with system tray, single-instance IPC, OS autostart, translucent rounded glass styling, bounded responsive input height, scrollable outputs area, and RTL Persian rendering.
-- **Automated Cross-Platform Packaging & CI**: Linux portable `.tar.gz`, Linux `.deb` package, PyInstaller spec, Windows `.exe` build script, and GitHub Actions release workflow for Linux & Windows.
+- **Multilingual Input Support**: Accepts raw text in any language (English, Persian/Farsi, Finglish, Arabic, Spanish, French, German, Russian, CJK, or mixed scripts) with no language restriction.
+- **Prompt-Only Default Mode**: Clicking **Convert** (or pressing `Ctrl+Enter`) generates only the structured **AI Prompt** output by default for faster responses and lower token usage.
+- **Individual Output Toggles**: Independent checkboxes in **Settings → Outputs** (and quick **Outputs** header menu) to enable or disable **Persian (Farsi)** (with explicit RTL layout) and **English** outputs.
+- **Responsive Dark Glass UI (PyQt6)**: Compact-collapsible floating window matching the Finglish glass aesthetic on both Linux (Wayland/X11) and Windows (10/11), expanding dynamically for active outputs and collapsing cleanly on **Clear**.
+- **Themed Settings Dialog**: Custom frosted-glass dialog buttons, painted dark checkboxes, multi-provider profile manager with live model fetching and connection testing, GNOME global shortcut configuration with conflict checks, and **Copy Sanitized Debug Info**.
+- **Cross-Platform Packaging & CI**: Linux portable `.tar.gz` archive, Debian/Ubuntu `.deb` package, Windows `.zip` bundle and Inno Setup installer (`Setup-1.0.0-win64.exe`), SHA-256 release checksums, automated pytest/unittest CI workflow, and bilingual documentation (`README.md` + `README.fa.md`).
 
-### Fixed
-- Fixed layout overflow where long inputs or long output texts could push the Persian output card out of reach.
-- Fixed unbounded status label growth on long error messages (now single-line elided with full-text tooltip).
-- Fixed UTF-8 SSE mojibake when providers omit `charset=utf-8`.
-- Removed hardcoded output `max_tokens` cap for reasoning/thinking models.
-- Preserved `0600` config permissions and non-destructive migration from `~/.config/finglish-helper/config.json`.
+### Security
+- Local-only credential storage with `0600` file permissions on POSIX (`~/.config/prompt-helper/config.json`).
+- Non-destructive migration from legacy `~/.config/finglish-helper/config.json` without modifying or deleting the original file.
+- Automatic secret redaction across rotating logs and clipboard debug reports.

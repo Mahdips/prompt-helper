@@ -49,8 +49,6 @@ from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
-    QDialogButtonBox,
-    QDoubleSpinBox,
     QFormLayout,
     QFrame,
     QGroupBox,
@@ -68,6 +66,8 @@ from PyQt6.QtWidgets import (
     QSizePolicy,
     QSlider,
     QSpinBox,
+    QStyle,
+    QStyleOptionButton,
     QSystemTrayIcon,
     QTabWidget,
     QVBoxLayout,
@@ -467,6 +467,140 @@ def build_glass_stylesheet(
         background-color: {accent};
         border-radius: 5px;
     }}
+
+    /* --- Dialog buttons: every QPushButton inside the Settings dialog inherits the glass theme --- */
+    QDialog#SettingsDialog QPushButton {{
+        background-color: rgba(255, 255, 255, 0.08);
+        color: #e2e8f0;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        border-radius: 9px;
+        padding: 5px 16px;
+        min-height: 20px;
+        min-width: 72px;
+        font-size: {base_pt}pt;
+        font-weight: 600;
+        icon: none;
+    }}
+    QDialog#SettingsDialog QPushButton:hover {{
+        background-color: rgba(255, 255, 255, 0.15);
+        border-color: rgba(34, 211, 238, 0.50);
+    }}
+    QDialog#SettingsDialog QPushButton:pressed {{
+        background-color: rgba(255, 255, 255, 0.22);
+    }}
+    QDialog#SettingsDialog QPushButton:focus {{
+        border: 1px solid {accent};
+        outline: none;
+    }}
+    QDialog#SettingsDialog QPushButton:disabled {{
+        background-color: rgba(255, 255, 255, 0.04);
+        color: rgba(226, 232, 240, 0.40);
+        border-color: rgba(255, 255, 255, 0.08);
+    }}
+    QDialog#SettingsDialog QPushButton#PrimaryBtn {{
+        background-color: qlineargradient(
+            x1:0, y1:0, x2:1, y2:1,
+            stop:0 #7c3aed,
+            stop:0.5 #2563eb,
+            stop:1 #06b6d4
+        );
+        color: #ffffff;
+        border: 1px solid rgba(255, 255, 255, 0.30);
+        border-radius: 10px;
+        min-height: 22px;
+        min-width: 96px;
+        font-size: {base_pt}pt;
+        padding: 6px 20px;
+    }}
+    QDialog#SettingsDialog QPushButton#PrimaryBtn:hover {{
+        background-color: qlineargradient(
+            x1:0, y1:0, x2:1, y2:1,
+            stop:0 #8b5cf6,
+            stop:0.5 #3b82f6,
+            stop:1 #22d3ee
+        );
+        border-color: rgba(255, 255, 255, 0.48);
+    }}
+    QDialog#SettingsDialog QPushButton#PrimaryBtn:pressed {{
+        background-color: qlineargradient(
+            x1:0, y1:0, x2:1, y2:1,
+            stop:0 #6d28d9,
+            stop:0.5 #1d4ed8,
+            stop:1 #0891b2
+        );
+    }}
+    QDialog#SettingsDialog QPushButton#PrimaryBtn:focus {{
+        border: 1px solid rgba(255, 255, 255, 0.72);
+    }}
+    QDialog#SettingsDialog QPushButton#GhostBtn {{
+        background-color: rgba(255, 255, 255, 0.06);
+        color: #cbd5e1;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        border-radius: 10px;
+        min-height: 22px;
+        min-width: 88px;
+        padding: 6px 18px;
+    }}
+    QDialog#SettingsDialog QPushButton#GhostBtn:hover {{
+        background-color: rgba(239, 68, 68, 0.16);
+        border-color: rgba(248, 113, 113, 0.55);
+        color: #fecaca;
+    }}
+    QDialog#SettingsDialog QPushButton#GhostBtn:pressed {{
+        background-color: rgba(239, 68, 68, 0.24);
+    }}
+    QDialog#SettingsDialog QPushButton#GhostBtn:focus {{
+        border: 1px solid rgba(248, 113, 113, 0.65);
+    }}
+    QDialog#SettingsDialog QPushButton#CompactBtn {{
+        background-color: rgba(255, 255, 255, 0.08);
+        color: #e2e8f0;
+        border: 1px solid rgba(255, 255, 255, 0.15);
+        border-radius: 8px;
+        min-height: 20px;
+        min-width: 0px;
+        padding: 4px 10px;
+    }}
+    QDialog#SettingsDialog QPushButton#CompactBtn:hover {{
+        background-color: rgba(255, 255, 255, 0.16);
+        border-color: rgba(34, 211, 238, 0.50);
+    }}
+    QDialog#SettingsDialog QPushButton[flat="true"] {{
+        background-color: transparent;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        min-width: 0px;
+        padding: 4px 10px;
+    }}
+    QDialog#SettingsDialog QPushButton[flat="true"]:hover {{
+        background-color: rgba(255, 255, 255, 0.14);
+    }}
+    QDialog#SettingsDialog QCheckBox {{
+        spacing: 8px;
+        color: #e2e8f0;
+    }}
+    QDialog#SettingsDialog QCheckBox::indicator {{
+        width: 16px;
+        height: 16px;
+        border-radius: 5px;
+        border: 1px solid rgba(255, 255, 255, 0.28);
+        background-color: rgba(10, 14, 24, 0.55);
+    }}
+    QDialog#SettingsDialog QCheckBox::indicator:hover {{
+        border-color: rgba(34, 211, 238, 0.65);
+        background-color: rgba(255, 255, 255, 0.10);
+    }}
+    QDialog#SettingsDialog QCheckBox::indicator:checked {{
+        background-color: qlineargradient(
+            x1:0, y1:0, x2:1, y2:1,
+            stop:0 {accent},
+            stop:1 #06b6d4
+        );
+        border-color: rgba(255, 255, 255, 0.45);
+    }}
+    QDialog#SettingsDialog QCheckBox::indicator:disabled {{
+        background-color: rgba(255, 255, 255, 0.08);
+        border-color: rgba(255, 255, 255, 0.16);
+    }}
     """
 
 
@@ -557,6 +691,52 @@ class ProbeWorker(QThread):
 # Multi-Provider & Output Settings Dialog
 # ---------------------------------------------------------------------------
 
+class GlassCheckBox(QCheckBox):
+    """Dark-themed checkbox with a crisp painted checkmark (avoids Qt QSS missing-checkmark quirk)."""
+
+    def __init__(self, text: str, parent: QWidget | None = None) -> None:
+        super().__init__(text, parent)
+        self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        if not self.isChecked():
+            return
+        opt = QStyleOptionButton()
+        self.initStyleOption(opt)
+        rect = self.style().subElementRect(QStyle.SubElement.SE_CheckBoxIndicator, opt, self)
+        if rect.isNull():
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        if self.isEnabled():
+            pen_color = QColor("#ffffff")
+            # Draw vivid accent rounded box when checked & enabled
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor("#7c3aed"))
+            painter.drawRoundedRect(QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5), 4.5, 4.5)
+        else:
+            # Always-enabled locked checkbox: muted violet fill + soft white checkmark
+            painter.setPen(QPen(QColor(255, 255, 255, 55), 1.0))
+            painter.setBrush(QColor(139, 92, 246, 130))
+            painter.drawRoundedRect(QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5), 4.5, 4.5)
+            pen_color = QColor(224, 242, 254, 175)
+
+        pen = QPen(pen_color, 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        x = rect.x()
+        y = rect.y()
+        w = rect.width()
+        h = rect.height()
+        path = QPainterPath()
+        path.moveTo(x + w * 0.24, y + h * 0.52)
+        path.lineTo(x + w * 0.43, y + h * 0.72)
+        path.lineTo(x + w * 0.77, y + h * 0.30)
+        painter.drawPath(path)
+        painter.end()
+
+
 class SettingsDialog(QDialog):
     """Settings dialog with Outputs, Providers, and General/Appearance tabs."""
 
@@ -598,12 +778,30 @@ class SettingsDialog(QDialog):
         self.tabs.addTab(self._build_providers_tab(), "Providers")
         self.tabs.addTab(self._build_general_tab(), "General && Appearance")
 
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
-        )
-        buttons.accepted.connect(self._on_save)
-        buttons.rejected.connect(self.reject)
-        root.addWidget(buttons)
+        # Themed dialog buttons: Cancel is a quiet frosted ghost, Save is the accent-gradient primary
+        btn_cancel = QPushButton("Cancel")
+        btn_cancel.setObjectName("GhostBtn")
+        btn_cancel.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        btn_cancel.setAutoDefault(False)
+        btn_cancel.setDefault(False)
+        btn_cancel.clicked.connect(self.reject)
+
+        btn_save = QPushButton("Save")
+        btn_save.setObjectName("PrimaryBtn")
+        btn_save.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        btn_save.setDefault(True)
+        btn_save.setAutoDefault(False)
+        btn_save.clicked.connect(self._on_save)
+
+        button_row = QHBoxLayout()
+        button_row.setContentsMargins(0, 4, 0, 0)
+        button_row.setSpacing(10)
+        button_row.addStretch(1)
+        button_row.addWidget(btn_cancel)
+        button_row.addWidget(btn_save)
+        root.addLayout(button_row)
+        self.btn_cancel = btn_cancel
+        self.btn_save = btn_save
 
         self._load_profile_list()
         self._load_general_fields()
@@ -627,16 +825,16 @@ class SettingsDialog(QDialog):
         glay = QVBoxLayout(group)
         glay.setSpacing(10)
 
-        self.chk_prompt_always = QCheckBox("AI Prompt (always enabled — structured English prompt)")
+        self.chk_prompt_always = GlassCheckBox("AI Prompt (always enabled — structured English prompt)")
         self.chk_prompt_always.setChecked(True)
         self.chk_prompt_always.setEnabled(False)
         glay.addWidget(self.chk_prompt_always)
 
-        self.chk_persian = QCheckBox("Enable Persian (Farsi) output")
+        self.chk_persian = GlassCheckBox("Enable Persian (Farsi) output")
         self.chk_persian.setChecked(self.config.data.enable_persian_output)
         glay.addWidget(self.chk_persian)
 
-        self.chk_english = QCheckBox("Enable English translation output")
+        self.chk_english = GlassCheckBox("Enable English translation output")
         self.chk_english.setChecked(self.config.data.enable_english_output)
         glay.addWidget(self.chk_english)
 
@@ -666,6 +864,8 @@ class SettingsDialog(QDialog):
             self.preset_combo.addItem(preset["name"], preset)
         preset_row.addWidget(self.preset_combo, 1)
         btn_apply_preset = QPushButton("Apply Preset")
+        btn_apply_preset.setObjectName("CompactBtn")
+        btn_apply_preset.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         btn_apply_preset.clicked.connect(self._on_apply_preset)
         preset_row.addWidget(btn_apply_preset)
         lay.addLayout(preset_row)
@@ -679,12 +879,15 @@ class SettingsDialog(QDialog):
 
         prof_btns = QHBoxLayout()
         b_add = QPushButton("+")
+        b_add.setObjectName("CompactBtn")
         b_add.setToolTip("Add profile")
         b_add.setFixedWidth(30)
         b_add.clicked.connect(self._on_add_profile)
         b_dup = QPushButton("Copy")
+        b_dup.setObjectName("CompactBtn")
         b_dup.clicked.connect(self._on_dup_profile)
         b_del = QPushButton("Del")
+        b_del.setObjectName("CompactBtn")
         b_del.clicked.connect(self._on_del_profile)
         prof_btns.addWidget(b_add)
         prof_btns.addWidget(b_dup)
@@ -709,8 +912,9 @@ class SettingsDialog(QDialog):
         self.ed_key.setEchoMode(QLineEdit.EchoMode.Password)
         self.ed_key.textChanged.connect(self._sync_form_to_selected)
         self.btn_reveal_key = QPushButton("Show")
+        self.btn_reveal_key.setObjectName("CompactBtn")
         self.btn_reveal_key.setCheckable(True)
-        self.btn_reveal_key.setFixedWidth(56)
+        self.btn_reveal_key.setFixedWidth(58)
         self.btn_reveal_key.toggled.connect(self._toggle_key_visibility)
         key_row.addWidget(self.ed_key, 1)
         key_row.addWidget(self.btn_reveal_key)
@@ -721,7 +925,8 @@ class SettingsDialog(QDialog):
         self.cmb_model.setEditable(True)
         self.cmb_model.currentTextChanged.connect(self._sync_form_to_selected)
         self.btn_fetch_models = QPushButton("Fetch")
-        self.btn_fetch_models.setFixedWidth(60)
+        self.btn_fetch_models.setObjectName("CompactBtn")
+        self.btn_fetch_models.setFixedWidth(62)
         self.btn_fetch_models.clicked.connect(self._on_fetch_models)
         model_row.addWidget(self.cmb_model, 1)
         model_row.addWidget(self.btn_fetch_models)
@@ -738,20 +943,21 @@ class SettingsDialog(QDialog):
         self.ed_proxy.textChanged.connect(self._sync_form_to_selected)
         form.addRow("Proxy:", self.ed_proxy)
 
-        self.chk_stream = QCheckBox("Use streaming (SSE)")
+        self.chk_stream = GlassCheckBox("Use streaming (SSE)")
         self.chk_stream.toggled.connect(self._sync_form_to_selected)
         form.addRow("", self.chk_stream)
 
-        self.chk_json = QCheckBox("Use JSON response mode when supported")
+        self.chk_json = GlassCheckBox("Use JSON response mode when supported")
         self.chk_json.toggled.connect(self._sync_form_to_selected)
         form.addRow("", self.chk_json)
 
-        self.chk_no_think = QCheckBox("Disable thinking / low reasoning effort")
+        self.chk_no_think = GlassCheckBox("Disable thinking / low reasoning effort")
         self.chk_no_think.toggled.connect(self._sync_form_to_selected)
         form.addRow("", self.chk_no_think)
 
         test_row = QHBoxLayout()
         self.btn_test = QPushButton("Test Connection")
+        self.btn_test.setObjectName("CompactBtn")
         self.btn_test.clicked.connect(self._on_test_connection)
         self.lbl_test_result = QLabel("")
         self.lbl_test_result.setWordWrap(True)
@@ -772,9 +978,9 @@ class SettingsDialog(QDialog):
 
         grp_out = QGroupBox("Outputs & Behavior")
         f_out = QFormLayout(grp_out)
-        self.chk_persian_gen = QCheckBox("Generate Persian output")
+        self.chk_persian_gen = GlassCheckBox("Generate Persian output")
         self.chk_persian_gen.setChecked(self.config.data.enable_persian_output)
-        self.chk_english_gen = QCheckBox("Generate English output")
+        self.chk_english_gen = GlassCheckBox("Generate English output")
         self.chk_english_gen.setChecked(self.config.data.enable_english_output)
         # Keep both tabs synchronized
         self.chk_persian.toggled.connect(self.chk_persian_gen.setChecked)
@@ -782,9 +988,9 @@ class SettingsDialog(QDialog):
         self.chk_english.toggled.connect(self.chk_english_gen.setChecked)
         self.chk_english_gen.toggled.connect(self.chk_english.setChecked)
 
-        self.chk_on_top = QCheckBox("Always keep window on top")
+        self.chk_on_top = GlassCheckBox("Always keep window on top")
         self.chk_on_top.setChecked(self.config.data.always_on_top)
-        self.chk_autostart = QCheckBox("Launch automatically on login")
+        self.chk_autostart = GlassCheckBox("Launch automatically on login")
         self.chk_autostart.setChecked(self.config.data.autostart)
         f_out.addRow(self.chk_persian_gen)
         f_out.addRow(self.chk_english_gen)
@@ -797,6 +1003,7 @@ class SettingsDialog(QDialog):
         self.ed_shortcut = QLineEdit(self.config.data.shortcut)
         self.ed_shortcut.setPlaceholderText("<Primary><Alt>p")
         self.btn_apply_sc = QPushButton("Apply Now")
+        self.btn_apply_sc.setObjectName("CompactBtn")
         self.btn_apply_sc.setEnabled(ShortcutManager.is_supported())
         self.btn_apply_sc.clicked.connect(self._on_apply_shortcut)
         sc_lay.addWidget(self.ed_shortcut, 1)
@@ -824,6 +1031,7 @@ class SettingsDialog(QDialog):
 
         diag_row = QHBoxLayout()
         btn_diag = QPushButton("Copy Sanitized Debug Info")
+        btn_diag.setObjectName("CompactBtn")
         btn_diag.clicked.connect(self._on_copy_debug)
         diag_row.addWidget(btn_diag)
         diag_row.addStretch(1)
@@ -1151,6 +1359,9 @@ class OutputCard(QFrame):
             cursor.mergeBlockFormat(fmt)
             cursor.clearSelection()
             self.text_edit.setTextCursor(cursor)
+        # Always start reading from line 1 (never scrolled halfway down after setPlainText/mergeBlockFormat)
+        self.text_edit.moveCursor(QTextCursor.MoveOperation.Start)
+        self.text_edit.verticalScrollBar().setValue(0)
 
     def get_text(self) -> str:
         return self.text_edit.toPlainText()

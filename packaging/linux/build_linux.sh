@@ -6,7 +6,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
-VERSION="${APP_VERSION:-2.0.0}"
+VERSION="${APP_VERSION:-1.0.0}"
 ARCH="$(dpkg --print-architecture 2>/dev/null || uname -m)"
 PYTHON_BIN="${PYTHON_BIN:-/usr/bin/python3}"
 PYINSTALLER_BIN="${PYINSTALLER_BIN:-pyinstaller}"

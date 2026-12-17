@@ -1,0 +1,47 @@
+name: Bug report
+description: Report a bug or UI issue in Prompt Helper
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the bug clearly and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Prompt Helper
+        2. ...
+        3. See error
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - Linux (Wayland)
+        - Linux (X11)
+        - Windows 11
+        - Windows 10
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Prompt Helper version
+      placeholder: e.g. 1.0.0
+    validations:
+      required: true
+  - type: textarea
+    id: debug_info
+    attributes:
+      label: Sanitized debug info (optional)
+      description: Use "Settings -> General & Appearance -> Copy Sanitized Debug Info". Never paste API keys!
+      render: text

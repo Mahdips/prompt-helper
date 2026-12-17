@@ -5,7 +5,7 @@ $ErrorActionPreference = "Stop"
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RootDir = Resolve-Path (Join-Path $ScriptDir "..\..")
-$Version = if ($env:APP_VERSION) { $env:APP_VERSION } else { "2.0.0" }
+$Version = if ($env:APP_VERSION) { $env:APP_VERSION } else { "1.0.0" }
 
 Set-Location $RootDir
 Write-Host "==> Building Prompt Helper v$Version for Windows x64"

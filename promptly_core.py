@@ -39,7 +39,7 @@ APP_NAME = "Prompt Helper"
 APP_SLUG = "prompt-helper"
 LEGACY_APP_SLUG = "finglish-helper"
 APP_ID = "io.github.mahdips.PromptHelper"
-APP_VERSION = "2.0.0"
+APP_VERSION = "1.0.0"
 
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_MODEL = "gpt-4o-mini"
