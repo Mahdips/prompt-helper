@@ -15,6 +15,7 @@ import threading
 from typing import Callable
 
 from PyQt6.QtCore import (
+    QObject,
     QEvent,
     QPoint,
     QPointF,
@@ -93,7 +94,9 @@ from promptly_core import (
     build_debug_info,
     fetch_available_models,
     format_accelerator_label,
+    normalize_shortcut,
     request_conversion,
+    shortcut_syntax_hint,
     test_api_connection,
 )
 
@@ -666,7 +669,7 @@ class ProbeWorker(QThread):
         mode: str,
         profile: ProfileConfig,
         debug_tracker: DebugTracker,
-        parent: QWidget | None = None,
+        parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
         self._mode = mode
@@ -998,17 +1001,41 @@ class SettingsDialog(QDialog):
         f_out.addRow(self.chk_autostart)
         lay.addWidget(grp_out)
 
-        grp_sc = QGroupBox("Global Shortcut (Linux GNOME)")
+        sc_supported = ShortcutManager.is_supported()
+        sc_platform = "Windows" if sys.platform == "win32" else "Linux GNOME"
+        grp_sc = QGroupBox(f"Global Shortcut ({sc_platform})")
         sc_lay = QHBoxLayout(grp_sc)
-        self.ed_shortcut = QLineEdit(self.config.data.shortcut)
-        self.ed_shortcut.setPlaceholderText("<Primary><Alt>p")
+        self.ed_shortcut = QLineEdit(normalize_shortcut(self.config.data.shortcut))
+        self.ed_shortcut.setPlaceholderText(shortcut_syntax_hint())
+        self.ed_shortcut.setToolTip(
+            "System-wide hotkey that shows/hides this window.\n"
+            "Examples: Ctrl+Alt+P, Ctrl+Shift+Space, Alt+F9"
+            if sys.platform == "win32"
+            else "GNOME custom keybinding accelerator, e.g. <Primary><Alt>p"
+        )
         self.btn_apply_sc = QPushButton("Apply Now")
         self.btn_apply_sc.setObjectName("CompactBtn")
-        self.btn_apply_sc.setEnabled(ShortcutManager.is_supported())
+        self.btn_apply_sc.setEnabled(sc_supported)
         self.btn_apply_sc.clicked.connect(self._on_apply_shortcut)
+        self.btn_record_sc = QPushButton("Record Keys")
+        self.btn_record_sc.setObjectName("CompactBtn")
+        self.btn_record_sc.setCheckable(True)
+        self.btn_record_sc.setEnabled(sc_supported)
+        self.btn_record_sc.setToolTip("Click, then press the key combination you want (e.g. Ctrl+X). Esc cancels.")
+        self.btn_record_sc.toggled.connect(self._on_record_shortcut_toggled)
+        self._recording_shortcut = False
         sc_lay.addWidget(self.ed_shortcut, 1)
+        sc_lay.addWidget(self.btn_record_sc)
         sc_lay.addWidget(self.btn_apply_sc)
         lay.addWidget(grp_sc)
+        if not sc_supported:
+            not_sc = QLabel("Global shortcuts are only available on Windows and Linux (GNOME).")
+            not_sc.setObjectName("Muted")
+            lay.addWidget(not_sc)
+        self.lbl_sc_feedback = QLabel("")
+        self.lbl_sc_feedback.setObjectName("Muted")
+        self.lbl_sc_feedback.setWordWrap(True)
+        lay.addWidget(self.lbl_sc_feedback)
 
         grp_app = QGroupBox("Glass Appearance")
         f_app = QFormLayout(grp_app)
@@ -1041,7 +1068,7 @@ class SettingsDialog(QDialog):
         return page
 
     def _load_general_fields(self) -> None:
-        self.ed_shortcut.setText(self.config.data.shortcut)
+        self.ed_shortcut.setText(normalize_shortcut(self.config.data.shortcut))
         idx = self.cmb_accent.findData(self.config.data.accent_color)
         if idx >= 0:
             self.cmb_accent.setCurrentIndex(idx)
@@ -1142,16 +1169,23 @@ class SettingsDialog(QDialog):
             self._load_profile_list()
 
     def _stop_probe_worker(self) -> None:
-        if self._probe_worker is not None and self._probe_worker.isRunning():
-            self._probe_worker.finished_result.disconnect()
-            self._probe_worker.wait(2000)
+        if self._probe_worker is not None:
+            self._probe_worker.finished_result.disconnect(self._on_probe_finished)
         self._probe_worker = None
         self.btn_fetch_models.setEnabled(True)
         self.btn_test.setEnabled(True)
 
-    def done(self, result: int) -> None:
-        self._stop_probe_worker()
-        super().done(result)
+    def _start_probe_worker(self, mode: str, profile: ProfileConfig) -> None:
+        app = QApplication.instance()
+        # A request can finish after Settings closes. Keep its thread alive until then.
+        worker = ProbeWorker(mode, profile, self.debug_tracker, parent=app)
+        worker.finished_result.connect(self._on_probe_finished)
+        worker.finished.connect(worker.deleteLater)
+        app.aboutToQuit.connect(worker.wait)
+        self._probe_worker = worker
+        self.btn_fetch_models.setEnabled(False)
+        self.btn_test.setEnabled(False)
+        worker.start()
 
     def _on_fetch_models(self) -> None:
         self._sync_form_to_selected()
@@ -1162,13 +1196,8 @@ class SettingsDialog(QDialog):
         if not prof.base_url.strip():
             self.lbl_test_result.setText("Base URL is empty.")
             return
-        self._stop_probe_worker()
-        self.btn_fetch_models.setEnabled(False)
         self.lbl_test_result.setText("Fetching models...")
-        worker = ProbeWorker("models", prof, self.debug_tracker, parent=self)
-        worker.finished_result.connect(self._on_probe_finished)
-        self._probe_worker = worker
-        worker.start()
+        self._start_probe_worker("models", prof)
 
     def _on_test_connection(self) -> None:
         self._sync_form_to_selected()
@@ -1179,20 +1208,15 @@ class SettingsDialog(QDialog):
         if not prof.base_url.strip() or not prof.model.strip():
             self.lbl_test_result.setText("Base URL and Model are required.")
             return
-        self._stop_probe_worker()
-        self.btn_test.setEnabled(False)
         self.lbl_test_result.setText("Testing...")
-        worker = ProbeWorker("test", prof, self.debug_tracker, parent=self)
-        worker.finished_result.connect(self._on_probe_finished)
-        self._probe_worker = worker
-        worker.start()
+        self._start_probe_worker("test", prof)
 
     def _on_probe_finished(self, mode: str, ok: bool, payload: object) -> None:
+        if self.sender() is not self._probe_worker or self._probe_worker is None:
+            return
+        self._probe_worker = None
         self.btn_fetch_models.setEnabled(True)
         self.btn_test.setEnabled(True)
-        if self._probe_worker is not None:
-            self._probe_worker.deleteLater()
-            self._probe_worker = None
         if mode == "models":
             if ok and isinstance(payload, list):
                 current = self.cmb_model.currentText()
@@ -1209,6 +1233,63 @@ class SettingsDialog(QDialog):
             else:
                 self.lbl_test_result.setText(str(payload))
 
+    def done(self, result: int) -> None:
+        self._stop_probe_worker()
+        # Ensure the app-level event filter is never left dangling if the dialog closes mid-recording.
+        if getattr(self, "_recording_shortcut", False):
+            self.btn_record_sc.setChecked(False)
+        super().done(result)
+
+    def _on_record_shortcut_toggled(self, recording: bool) -> None:
+        """Enter/leave key-recording mode for the global shortcut field."""
+        self._recording_shortcut = recording
+        app = QApplication.instance()
+        if recording:
+            self.btn_record_sc.setText("Press keys…")
+            self.ed_shortcut.setReadOnly(True)
+            self.lbl_sc_feedback.setText("Press the key combination you want (e.g. Ctrl+X). Esc cancels.")
+            # Application-level filter: catches the chord no matter which widget has focus,
+            # and consumes it so Ctrl+X does not act as "Cut" inside the field.
+            if app is not None:
+                app.installEventFilter(self)
+        else:
+            if app is not None:
+                app.removeEventFilter(self)
+            self.btn_record_sc.setText("Record Keys")
+            self.ed_shortcut.setReadOnly(False)
+            self.lbl_sc_feedback.setText("")
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt naming
+        """While recording, turn the next real key press into shortcut text instead of editing the field."""
+        if not getattr(self, "_recording_shortcut", False) or event.type() != QEvent.Type.KeyPress:
+            return False
+        # Only react to keys that reach this dialog (not to another application's window).
+        widget = obj if isinstance(obj, QWidget) else None
+        if widget is not None and not (widget is self or widget.window() is self):
+            return False
+
+        key = event.key()
+        mods = event.modifiers()
+        if key == Qt.Key.Key_Escape:
+            self.btn_record_sc.setChecked(False)
+            return True
+        # Modifier-only presses are not a combination yet; keep waiting.
+        if key in (
+            Qt.Key.Key_Control, Qt.Key.Key_Shift, Qt.Key.Key_Alt, Qt.Key.Key_Meta,
+            Qt.Key.Key_AltGr, Qt.Key.Key_Super_L, Qt.Key.Key_Super_R,
+        ):
+            return True
+        # A bare key is not a usable global hotkey on Windows (it would swallow normal typing);
+        # require at least one modifier, except for F-keys which may stand alone.
+        real_mods = mods & ~Qt.KeyboardModifier.KeypadModifier
+        if not real_mods and not (Qt.Key.Key_F1 <= key <= Qt.Key.Key_F24):
+            self.lbl_sc_feedback.setText("Add a modifier such as Ctrl, Alt or Shift (e.g. Ctrl+X). Esc cancels.")
+            return True
+        native = QKeySequence(int(real_mods.value) | int(key)).toString(QKeySequence.SequenceFormat.PortableText)
+        self.ed_shortcut.setText(native)
+        self.btn_record_sc.setChecked(False)
+        return True
+
     def _on_apply_shortcut(self) -> None:
         accel = self.ed_shortcut.text().strip()
         if accel:
@@ -1218,13 +1299,11 @@ class SettingsDialog(QDialog):
                 QMessageBox.warning(self, APP_NAME, conflict)
                 return
         ok, msg = self.shortcut_mgr.apply(accel)
+        self.lbl_sc_feedback.setText(msg)
         if ok:
-            from promptly_core import to_gtk_accelerator
-
-            normalized = to_gtk_accelerator(accel)
+            normalized = normalize_shortcut(accel)
             self.ed_shortcut.setText(normalized)
             self.shortcut_apply_warning = ""
-            QMessageBox.information(self, APP_NAME, msg)
         else:
             self.shortcut_apply_warning = msg
             QMessageBox.warning(self, APP_NAME, msg)
@@ -1254,14 +1333,11 @@ class SettingsDialog(QDialog):
             else:
                 ok, msg = self.shortcut_mgr.apply(new_sc)
                 if ok:
-                    from promptly_core import to_gtk_accelerator
-
-                    normalized = to_gtk_accelerator(new_sc)
+                    normalized = normalize_shortcut(new_sc)
                     self.config.data.shortcut = normalized
                     self.config.data.shortcut_applied = normalized
                 else:
                     warnings.append(msg)
-                    self.config.data.shortcut = new_sc
         else:
             self.config.data.shortcut = new_sc
 

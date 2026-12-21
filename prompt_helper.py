@@ -9,6 +9,7 @@ import signal
 import sys
 from pathlib import Path
 
+from PyQt6.QtCore import QObject, pyqtSignal
 from PyQt6.QtGui import QAction
 from PyQt6.QtNetwork import QLocalSocket
 from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
@@ -101,18 +102,6 @@ def main(argv: list[str] | None = None) -> int:
     autostart_mgr = AutostartManager()
     debug_tracker = DebugTracker()
 
-    # Sync GNOME global shortcut on startup if it changed since last run
-    if (
-        ShortcutManager.is_supported()
-        and config.data.shortcut
-        and config.data.shortcut != config.data.shortcut_applied
-    ):
-        conflict = shortcut_mgr.find_conflict(config.data.shortcut)
-        if not conflict:
-            ok, _msg = shortcut_mgr.apply(config.data.shortcut)
-            if ok:
-                config.set_shortcut(config.data.shortcut, applied=config.data.shortcut)
-
     icon = create_app_icon()
     app.setWindowIcon(icon)
 
@@ -148,6 +137,27 @@ def main(argv: list[str] | None = None) -> int:
             window.raise_()
             window.activateWindow()
 
+    # The Win32 hotkey fires on a non-GUI thread; hop onto the Qt event loop before touching widgets.
+    class _HotkeyBridge(QObject):
+        activated = pyqtSignal()
+
+    hotkey_bridge = _HotkeyBridge(parent=app)
+    hotkey_bridge.activated.connect(_toggle_window)
+    shortcut_mgr.set_activate_callback(hotkey_bridge.activated.emit)
+
+    # Apply the saved global shortcut. On Windows the hotkey lives in this process, so it must be
+    # (re)registered on every launch; on Linux the GNOME keybinding only needs syncing when it changed.
+    if ShortcutManager.is_supported() and config.data.shortcut:
+        needs_apply = config.data.shortcut != config.data.shortcut_applied
+        if sys.platform == "win32" or needs_apply:
+            conflict = shortcut_mgr.find_conflict(config.data.shortcut)
+            if not conflict:
+                ok, msg = shortcut_mgr.apply(config.data.shortcut)
+                if ok:
+                    config.set_shortcut(config.data.shortcut, applied=config.data.shortcut)
+                else:
+                    logging.getLogger("prompt_helper").warning("Global shortcut not applied: %s", msg)
+    app.aboutToQuit.connect(shortcut_mgr.stop)
     if tray is not None:
         tray.activated.connect(
             lambda reason: _toggle_window()
