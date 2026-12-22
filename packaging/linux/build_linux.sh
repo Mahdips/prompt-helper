@@ -46,6 +46,7 @@ if command -v dpkg-deb >/dev/null 2>&1; then
            "${DEB_ROOT}/usr/share/icons/hicolor/scalable/apps"
 
   cp -a "${ROOT_DIR}/dist/PromptHelper/." "${DEB_ROOT}/opt/prompt-helper/"
+  install -Dm644 "${ROOT_DIR}/LICENSE" "${DEB_ROOT}/usr/share/doc/prompt-helper/copyright"
   chmod -R a+rX "${DEB_ROOT}/opt/prompt-helper"
   chmod a+rx "${DEB_ROOT}/opt/prompt-helper/PromptHelper"
 

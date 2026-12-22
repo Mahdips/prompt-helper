@@ -10,7 +10,7 @@ A lightweight, dark-glass desktop utility for **Linux** and **Windows** that tur
 
 [![Release](https://img.shields.io/github/v/release/Mahdips/prompt-helper?style=flat-square)](https://github.com/Mahdips/prompt-helper/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/Mahdips/prompt-helper/ci.yml?branch=main&style=flat-square)](https://github.com/Mahdips/prompt-helper/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg?style=flat-square)](LICENSE)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square)
 ![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows-64748b?style=flat-square)
 
@@ -188,4 +188,4 @@ Prompt Helper does **not** read `.env` files or hardcoded secrets. All settings 
 
 Contributions, bug reports, and pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for local setup and test instructions, and [SECURITY.md](SECURITY.md) for private vulnerability reporting.
 
-Licensed under the **MIT License** — see [LICENSE](LICENSE).
+Prompt Helper uses the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). It grants MIT-style permissions while excluding Anthropic, PBC and the parties defined in Section 2. Redistributed copies and derivative works must retain the exclusion.

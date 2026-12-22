@@ -12,7 +12,7 @@
 
 [![Release](https://img.shields.io/github/v/release/Mahdips/prompt-helper?style=flat-square)](https://github.com/Mahdips/prompt-helper/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/Mahdips/prompt-helper/ci.yml?branch=main&style=flat-square)](https://github.com/Mahdips/prompt-helper/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg?style=flat-square)](LICENSE)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square)
 ![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows-64748b?style=flat-square)
 
@@ -240,6 +240,6 @@ QT_QPA_PLATFORM=xcb xvfb-run -a python3 -m unittest discover -s tests -v
 
 برای گزارش باگ، پیشنهاد ویژگی یا ارسال Pull Request به [CONTRIBUTING.md](CONTRIBUTING.md) و برای گزارش خصوصی مسائل امنیتی به [SECURITY.md](SECURITY.md) مراجعه کنید.
 
-این پروژه تحت مجوز **MIT** منتشر شده است — برای جزئیات فایل [LICENSE](LICENSE) را ببینید.
+این پروژه با [مجوز MIT + NO CLAUDE (MITNC-1.0)](LICENSE) منتشر می‌شود. این مجوز حقوقی مشابه MIT می‌دهد و شرکت Anthropic و سایر طرف‌های تعریف‌شده در بند ۲ را مستثنا می‌کند. در بازنشر پروژه و آثار مشتق از آن باید این استثنا حفظ شود.
 
 </div>
